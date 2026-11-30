@@ -31,7 +31,7 @@ function harness({ files = {}, account = { id: 42, login: 'alice' }, backend = {
   if (account) disk.set(path.join(root, 'auth.json'), JSON.stringify({ encrypted: encrypted(JSON.stringify({ token: 'FAKE_TEST_TOKEN', account })).toString('base64') }));
   const fakeFs = {
     readFileSync(file) { if (!disk.has(file)) throw new Error('ENOENT'); return disk.get(file); },
-    writeFileSync(file, text) { exportBackend.beforeWrite?.(file, text); disk.set(file, String(text)); writes.push(file); },
+    writeFileSync(file, text, encoding) { exportBackend.beforeWrite?.(file, text, encoding); disk.set(file, String(text)); writes.push(file); },
     renameSync(from, to) { if (!disk.has(from)) throw new Error('ENOENT'); disk.set(to, disk.get(from)); disk.delete(from); },
     mkdirSync() {},
     existsSync(file) { return browserBackend.existsSync?.(file) || false; },
@@ -314,6 +314,99 @@ test('typed boundary preserves exact void returns and export cancellation, write
     beforeWrite(file) { if (file === destination) throw failure; }
   } });
   await assert.rejects(raw(writeFailure, 'exportLocal'), error => error === failure);
+});
+
+test('Markdown export sends a leaf suggestion to the native dialog and writes only its selected path', async () => {
+  const destination = path.resolve('mock-export', 'user-selected.md');
+  const arbitraryPath = path.resolve('mock-user-data', 'settings.json');
+  const input = { filename: '例题 复习.v2.MD', body: ' # 题解\r\n\r\n😀\n ', path: arbitraryPath };
+  const h = harness({ account: null, exportBackend: {
+    showSaveDialog(window, options) {
+      assert.equal(window, h.windows[0]);
+      assert.deepEqual(clone(options), { title: '导出 Markdown', defaultPath: input.filename, filters: [{ name: 'Markdown', extensions: ['md'] }] });
+      return Promise.resolve({ canceled: false, filePath: destination });
+    },
+    beforeWrite(file, body, encoding) {
+      assert.equal(file, destination);
+      assert.equal(body, input.body);
+      assert.equal(encoding, 'utf8');
+    }
+  } });
+  assert.equal(await h.invoke('exportMarkdown', input, arbitraryPath), true);
+  assert.deepEqual(h.writes, [destination]);
+  assert.deepEqual(h.stored('settings.json'), { repo: REPO });
+});
+
+test('Markdown export validates payloads and UTF-8 limits before opening a dialog', async () => {
+  let dialogs = 0;
+  const h = harness({ exportBackend: { showSaveDialog() { dialogs++; return Promise.resolve({ canceled: true }); } } });
+  for (const input of [null, [], 'file.md', {}, { filename: 'file.md' }, { body: '# title' }]) {
+    await assert.rejects(h.invoke('exportMarkdown', input), /参数无效/);
+  }
+  const invalidNames = [
+    42, '', '.md', ' .md', ' file.md', 'file.md ', 'file.md.', 'file.txt',
+    '../file.md', 'a/file.md', 'a\\file.md', '/file.md', 'C:file.md', 'C:\\file.md',
+    'a<b.md', 'a>b.md', 'a"b.md', 'a|b.md', 'a?b.md', 'a*b.md', 'a\u0000b.md', 'a\u001fb.md', 'a\u007fb.md', 'a\ud800b.md',
+    'CON.md', 'prn.MD', 'Aux .note.md', 'NUL.backup.md', 'Clock$.md', 'CONIN$.md', 'CONOUT$.md', 'COM1.md', 'Lpt9.backup.md', 'COM¹.md', 'lpt³.md',
+    `${'例'.repeat(59)}a.md`
+  ];
+  for (const filename of invalidNames) {
+    await assert.rejects(h.invoke('exportMarkdown', { filename, body: '# title' }), /文件名无效/, String(filename));
+  }
+  const maxBody = '📝'.repeat(2 * 1024 * 1024);
+  for (const body of ['', 42, null, `${maxBody}x`]) {
+    await assert.rejects(h.invoke('exportMarkdown', { filename: 'file.md', body }), /Markdown 内容/);
+  }
+  assert.equal(dialogs, 0);
+  assert.equal(await h.invoke('exportMarkdown', { filename: `${'例'.repeat(59)}.md`, body: maxBody }), false);
+  assert.equal(await h.invoke('exportMarkdown', { filename: 'CONCEPT.md', body: '\n ' }), false);
+  assert.equal(dialogs, 2);
+  assert.deepEqual(h.writes, []);
+});
+
+test('Markdown export shares sender, update and dialog guards and releases them after cancellation', async () => {
+  const dialog = deferred(), download = deferred();
+  const candidate = path.resolve('mock-export', 'unused.md');
+  let dialogs = 0;
+  const h = harness({
+    updaterBackend: { download: () => download.promise },
+    exportBackend: { showSaveDialog() { return ++dialogs === 1 ? dialog.promise : Promise.resolve({ canceled: false }); } }
+  });
+  const input = { filename: 'topic.md', body: '# topic', filePath: candidate };
+  const downloading = h.invoke('downloadUpdate');
+  await assert.rejects(h.handlers.get('exportMarkdown')({ sender: {} }, input), /非法调用/);
+  await assert.rejects(h.invoke('exportMarkdown', input), /正在更新/);
+  assert.equal(dialogs, 0);
+  download.resolve(); await downloading;
+
+  const exporting = h.invoke('exportMarkdown', input);
+  await assert.rejects(h.invoke('exportMarkdown', input), /操作正在进行/);
+  await assert.rejects(h.invoke('exportLocal'), /文件对话框/);
+  assert.equal(dialogs, 1);
+  dialog.resolve({ canceled: true, filePath: candidate });
+  assert.equal(await exporting, false);
+  assert.equal(await h.invoke('exportMarkdown', input), false, 'a missing selected path never falls back to renderer input');
+  assert.equal(dialogs, 2);
+  assert.deepEqual(h.writes, []);
+});
+
+test('Markdown export surfaces picker and write errors and allows retry', async () => {
+  const destination = path.resolve('mock-export', 'user-selected.md');
+  const pickerError = new Error('picker failed'), writeError = new Error('write failed');
+  let dialogs = 0, writes = 0;
+  const h = harness({ exportBackend: {
+    showSaveDialog() {
+      if (++dialogs === 1) throw pickerError;
+      return Promise.resolve({ canceled: false, filePath: destination });
+    },
+    beforeWrite() { if (++writes === 1) throw writeError; }
+  } });
+  const input = { filename: 'topic.md', body: '# topic' };
+  await assert.rejects(h.invoke('exportMarkdown', input), error => error === pickerError);
+  await assert.rejects(h.invoke('exportMarkdown', input), error => error === writeError);
+  assert.deepEqual(h.writes, []);
+  assert.equal(await h.invoke('exportMarkdown', input), true);
+  assert.deepEqual(h.writes, [destination]);
 });
 
 test('planner IPC persists device data across account/repository changes and restart without network', async () => {

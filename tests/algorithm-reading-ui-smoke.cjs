@@ -23,10 +23,13 @@ const { chromium } = require('playwright');
         { id: 'builtin-parent-old', path: 'notes/builtin-parent-old.md', nodeId: 'algorithm-二分查找', noteScope: 'public', kind: 'algorithm-note', title: '内置父算法旧笔记', author: 'writer', updatedAt: '2026-11-11', body: '原算法添加子项后仍能编辑旧简介。' },
       ];
       window.__saved = null; window.__saveFail = false; window.__contentSaves = []; window.__contentFail = false;
+      window.__markdownExport = null;
+      window.__expectedNoteBody = body;
       window.notebook = {
         bootstrap: async () => ({ records: [], issues: [], algorithmNotes: notes, algorithmNodeContents: [{ nodeId, introduction: '使用 **训练计划** 整理每次复盘。', featuredNotePaths: ['notes/featured.md', 'notes/second-featured.md', 'notes/unavailable.md'], sha: 'fixture-content', updatedAt: '2026-11-13', author: { id: 42, login: 'learner' } }, { nodeId: 'algorithm-二分查找', introduction: '内置父算法的 **原始简介**。', featuredNotePaths: ['notes/builtin-parent-old.md'], sha: 'builtin-parent-content', updatedAt: '2026-11-13', author: { id: 42, login: 'learner' } }], algorithmTopics: [{ id: 'reading-mixed', parentId: 'root', label: '混合算法夹具', color: 'intermediate', kind: 'algorithm' }, { id: 'reading-mixed-dir', parentId: 'reading-mixed', label: '真实目录夹具', kind: 'directory', color: 'parent' }, { id: 'reading-builtin-child', parentId: 'algorithm-二分查找', label: '二分查找自定义子项', kind: 'algorithm', color: 'intermediate' }], account: { id: 42, login: 'learner' }, permissions: { repo: 'test/notebook', push: true, admin: true }, settings: { repo: 'test/notebook', autoSync: false }, local: { records: [], favorites: [], mastery: {}, draft: {} } }),
         saveAlgorithmNodeContent: async input => { window.__contentSaves.push(input); if (window.__contentFail) throw Error('metadata save failed'); return { ...input, sha: 'saved-content', updatedAt: '2026-11-14', author: { id: 42, login: 'learner' } }; },
         updateLocal: async data => { if (window.__saveFail) throw Error('save failed'); window.__saved = data; },
+        exportMarkdown: async input => { window.__markdownExport = input; return true; },
         openExternal: async () => {}, saveSettings: async settings => settings,
       };
     });
@@ -126,6 +129,8 @@ const { chromium } = require('playwright');
     assert.equal(await page.locator('.arm-resource-dialog:visible').count(), 0, 'resource modal closes before opening the reader');
     assert.equal(await page.locator('.reading-detail-view:visible').count(), 1);
     assert.equal(await page.locator('.reading-expanded .alg-reading-title').innerText(), '路线资源里的 C++ 笔记');
+    await page.locator('.reading-expanded').getByRole('button', { name: '导出 Markdown', exact: true }).click();
+    assert.deepEqual(await page.evaluate(() => window.__markdownExport), { filename: '路线资源里的 C++ 笔记.md', body: await page.evaluate(() => window.__expectedNoteBody) });
     assert.equal(await page.locator('.reading-expanded .katex').count(), 1);
     assert.match(await page.locator('.reading-detail-path').innerText(), /学习路线/);
     assert.doesNotMatch(await page.locator('.reading-detail-path').innerText(), /闯关学习/);

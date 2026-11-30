@@ -1,5 +1,5 @@
 'use strict';
-import type { BrowserWindow as ElectronWindow } from 'electron';
+import type { BrowserWindow as ElectronWindow, SaveDialogOptions } from 'electron';
 import type { Auth } from '../auth/auth.cjs';
 import type { AuthTicket } from '../../shared/models/auth.js';
 import type { SourceScope } from '../../shared/models/bootstrap.js';
@@ -74,6 +74,7 @@ let clistCredentialFingerprint = '';
 let clistCredentials: ReturnType<typeof createClistCredentials>;
 let token = '', account: MainAccount | null = null, permissions: (SourceScope & { push: boolean; admin: boolean }) | null = null;
 let loginGeneration = 0, writeBusy = false, syncBusy = false, updateBusy = false, installing = false;
+let fileDialogBusy = false;
 let updater: ReturnType<typeof createUpdater>;
 function processEnvForInstaller() {
   const environment = { ...process.env };
@@ -323,6 +324,32 @@ async function writeOperation<T>(fn: () => T | PromiseLike<T>): Promise<T> {
   writeBusy = true;
   try { return await fn(); } finally { writeBusy = false; }
 }
+async function withFileDialog<T>(show: () => Promise<T>): Promise<T> {
+  if (fileDialogBusy) throw new Error('请先关闭当前文件对话框');
+  fileDialogBusy = true;
+  try { return await show(); } finally { fileDialogBusy = false; }
+}
+function showSaveDialog(options: SaveDialogOptions) {
+  return withFileDialog(() => dialog.showSaveDialog(win, options));
+}
+
+const WINDOWS_DEVICE_NAME = /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])$/i;
+function markdownExportInput(input: unknown) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || !('filename' in input) || !('body' in input)) {
+    throw new Error('Markdown 导出参数无效');
+  }
+  const { filename, body } = input;
+  if (typeof filename !== 'string' || Buffer.byteLength(filename, 'utf8') > 180
+    || filename !== filename.trim() || !filename.toLowerCase().endsWith('.md')
+    || !filename.slice(0, -3).trim() || /[<>:"/\\|?*\p{Cc}\p{Cs}]/u.test(filename)
+    || WINDOWS_DEVICE_NAME.test(filename.split('.', 1)[0].trimEnd())) {
+    throw new Error('Markdown 文件名无效');
+  }
+  if (typeof body !== 'string' || !body || Buffer.byteLength(body, 'utf8') > 8 * 1024 * 1024) {
+    throw new Error('Markdown 内容为空、格式无效或超过 8 MiB');
+  }
+  return { filename, body };
+}
 function handle<K extends keyof AppArguments>(name: K, fn: (...args: AppArguments[K]) => unknown) {
   ipcMain.handle(name, async (event, ...args: unknown[]) => {
     if (event.sender !== win.webContents) throw new Error('非法调用');
@@ -378,13 +405,13 @@ function setup() {
       libraryMatched: platforms.reduce((sum, entry) => sum + (entry.clistCached ?? 0), 0) };
   });
   handle('exportClistSharedCache', () => writeOperation(async () => {
-    const selected = await dialog.showSaveDialog(win, { title: '导出 CLIST 评分缓存', defaultPath: 'qmx-clist-rating-cache.json', filters: [{ name: 'CLIST 评分缓存 JSON', extensions: ['json'] }] });
+    const selected = await showSaveDialog({ title: '导出 CLIST 评分缓存', defaultPath: 'qmx-clist-rating-cache.json', filters: [{ name: 'CLIST 评分缓存 JSON', extensions: ['json'] }] });
     if (selected.canceled || !selected.filePath) return { canceled: true, status: clistSharedCache.status() };
     return { canceled: false, status: clistSharedCache.exportFile(selected.filePath) };
   }));
   handle('importClistSharedCache', () => writeOperation(async () => {
     ensureCacheIdle();
-    const selected = await dialog.showOpenDialog(win, { title: '导入并合并 CLIST 评分缓存', properties: ['openFile'], filters: [{ name: 'CLIST 评分缓存 JSON', extensions: ['json'] }] });
+    const selected = await withFileDialog(() => dialog.showOpenDialog(win, { title: '导入并合并 CLIST 评分缓存', properties: ['openFile'], filters: [{ name: 'CLIST 评分缓存 JSON', extensions: ['json'] }] }));
     if (selected.canceled || !selected.filePaths[0]) return { canceled: true, imported: 0, updated: 0, kept: 0, ignored: 0, status: clistSharedCache.status() };
     ensureCacheIdle();
     const result = clistSharedCache.importFile(selected.filePaths[0]); cacheMerged(); return result;
@@ -700,6 +727,13 @@ function setup() {
   registerRecordHandlers({ handle, writeOperation, requireWritableSource,
     getAccount: () => account, getToken: () => token, local, settings, read, save, client, annotate,
     sourceScope, getLoginGeneration: () => loginGeneration, ensureSource, repositoryKey, repoCache, saveRepoCache });
+  handle('exportMarkdown', input => writeOperation(async () => {
+    const { filename, body } = markdownExportInput(input);
+    const result = await showSaveDialog({ title: '导出 Markdown', defaultPath: filename, filters: [{ name: 'Markdown', extensions: ['md'] }] });
+    if (result.canceled || !result.filePath) return false;
+    fs.writeFileSync(result.filePath, body, 'utf8');
+    return true;
+  }));
   (require('./ipc-boundary.cjs') as BoundaryModule).registerBoundary(handle, {
     plannerAction: (action, payload) => planner.action(action, payload),
     bootstrap: () => state(),
@@ -709,8 +743,7 @@ function setup() {
     formatCode: (source, lang) => formatCode(source, lang).catch((error: unknown) => ({ code: source, error: (error as FailureView).message })),
     cancelLogin: () => { loginGeneration++; },
     exportLocal: async () => {
-      const { dialog } = (require('electron') as typeof import('electron'));
-      const result = await dialog.showSaveDialog(win, { defaultPath: '我的题解备份.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
+      const result = await showSaveDialog({ defaultPath: '我的题解备份.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
       if (!result.canceled) { fs.writeFileSync(result.filePath, JSON.stringify(local(), null, 2)); return true; }
       return false;
     }

@@ -32,6 +32,7 @@ export interface AlgorithmWorkspaceOptions {
   openExternal(url: unknown): Promise<void>;
   render(): void;
   renderMarkdown(container: HTMLElement, body: unknown, withOutline?: boolean): void;
+  exportMarkdownButton?: import('../src/renderer/reading/markdown-export').MarkdownExportButton;
   authorName(author: unknown): string;
   date(value: unknown): string;
   tags(note: import('./app').AppRecord): HTMLElement;

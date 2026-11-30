@@ -4004,6 +4004,61 @@
     })();
   }
 
+  // src/renderer/reading/markdown-export.ts
+  function markdownFilename(title) {
+    const source = typeof title === "string" ? title : "";
+    let stem = source.replace(/[<>:"/\\|?*\p{Cc}\p{Cs}]/gu, "_").trim().replace(/\.md$/i, "").replace(/^[. ]+|[. ]+$/g, "");
+    const encoder = new TextEncoder();
+    let length = 0, shortened = "";
+    for (const character of stem) {
+      length += encoder.encode(character).length;
+      if (length > 175) break;
+      shortened += character;
+    }
+    stem = shortened.replace(/[. ]+$/g, "") || "拾题文档";
+    if (/^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|(?:com|lpt)[1-9¹²³])$/i.test(stem.split(".")[0].trimEnd())) stem = "_" + stem;
+    return `${stem}.md`;
+  }
+  function createMarkdownExportButton({ save, toast, errorMessage }) {
+    let pending2 = false;
+    return ({ title, body }) => {
+      if (typeof body !== "string" || !body.trim()) return null;
+      const control = document.createElement("button");
+      control.type = "button";
+      control.className = "button secondary markdown-export";
+      control.textContent = "导出 Markdown";
+      control.addEventListener("click", async () => {
+        if (pending2) return;
+        const filename = markdownFilename(title);
+        pending2 = true;
+        control.disabled = true;
+        try {
+          if (save) {
+            if (await save({ filename, body })) toast("Markdown 已导出");
+          } else {
+            const url = URL.createObjectURL(new Blob([body], { type: "text/markdown;charset=utf-8" }));
+            const link = document.createElement("a");
+            link.download = filename;
+            link.href = url;
+            document.body.append(link);
+            try {
+              link.click();
+            } finally {
+              link.remove();
+              window.setTimeout(() => URL.revokeObjectURL(url), 1e3);
+            }
+          }
+        } catch (error) {
+          toast(`导出失败：${errorMessage(error)}`);
+        } finally {
+          pending2 = false;
+          control.disabled = false;
+        }
+      });
+      return control;
+    };
+  }
+
   // src/renderer/reading/markdown-color.ts
   function color(value, document2) {
     const text3 = String(value || "").trim();
@@ -5337,6 +5392,10 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       });
       favoriteButton.setAttribute("aria-pressed", String(favorite(record2)));
       const actions = append(element5("div", "detail-actions"), favoriteButton, button10("原题 ↗", "button subtle", () => openExternal(record2.problemUrl || record2.url)));
+      if (record2.kind === "document" || isLocal(record2)) {
+        const exportButton = options.exportMarkdownButton?.(record2);
+        if (exportButton) actions.append(exportButton);
+      }
       if (record2.kind === "document") {
         const localSolution = button10("＋ 本地题解", "button subtle public-local-solution", () => openLocalSolution(record2));
         localSolution.id = "local-solution-button";
@@ -8051,62 +8110,6 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
     let focusedId = state3.selectedNode;
     let disposed = false, expandedReader = null;
     const treeItems = /* @__PURE__ */ new Map();
-    const tooltip = element3("div", "alg-tooltip");
-    tooltip.id = `${uid}-tooltip`;
-    tooltip.setAttribute("role", "tooltip");
-    tooltip.hidden = true;
-    document.body.append(tooltip);
-    const tooltipEvents = new AbortController();
-    let tooltipTarget = null;
-    function hideTooltip() {
-      if (tooltipTarget) {
-        const ids = (tooltipTarget.getAttribute("aria-describedby") || "").split(/\s+/).filter((id) => id && id !== tooltip.id);
-        if (ids.length) tooltipTarget.setAttribute("aria-describedby", ids.join(" "));
-        else tooltipTarget.removeAttribute("aria-describedby");
-      }
-      tooltipTarget = null;
-      tooltip.hidden = true;
-    }
-    function tooltipFor(target) {
-      if (!(target instanceof Element)) return null;
-      const item = target.closest("[data-alg-tooltip]") || target.closest(".alg-tree-item")?.querySelector(":scope > .alg-tree-row[data-alg-tooltip]");
-      return item && (shell.contains(item) || pane.contains(item)) ? item : null;
-    }
-    function showTooltip(target) {
-      if (target === tooltipTarget) return;
-      hideTooltip();
-      if (!target?.dataset.algTooltip) return;
-      tooltipTarget = target;
-      tooltip.textContent = target.dataset.algTooltip;
-      target.setAttribute("aria-describedby", [target.getAttribute("aria-describedby"), tooltip.id].filter(Boolean).join(" "));
-      tooltip.hidden = false;
-      const viewport = window.visualViewport;
-      const left = viewport?.offsetLeft || 0, top2 = viewport?.offsetTop || 0;
-      const width = viewport?.width || innerWidth, height = viewport?.height || innerHeight;
-      tooltip.style.maxWidth = `${Math.min(420, Math.max(0, width - 16))}px`;
-      tooltip.style.maxHeight = `${Math.max(0, height - 16)}px`;
-      const anchor = target.getBoundingClientRect(), rect = tooltip.getBoundingClientRect();
-      tooltip.style.left = `${Math.max(left + 8, Math.min(anchor.left, left + width - rect.width - 8))}px`;
-      const below = anchor.bottom + 8;
-      tooltip.style.top = `${Math.max(top2 + 8, Math.min(below + rect.height <= top2 + height - 8 ? below : anchor.top - rect.height - 8, top2 + height - rect.height - 8))}px`;
-    }
-    document.addEventListener("pointerover", (event) => {
-      if (event.pointerType !== "touch") showTooltip(tooltipFor(event.target));
-    }, { signal: tooltipEvents.signal });
-    document.addEventListener("pointerout", (event) => {
-      if (tooltipTarget && !tooltipTarget.contains(event.relatedTarget)) showTooltip(tooltipFor(event.relatedTarget));
-    }, { signal: tooltipEvents.signal });
-    document.addEventListener("focusin", (event) => showTooltip(tooltipFor(event.target)), { signal: tooltipEvents.signal });
-    document.addEventListener("focusout", (event) => {
-      if (tooltipTarget && !tooltipTarget.contains(event.relatedTarget)) hideTooltip();
-    }, { signal: tooltipEvents.signal });
-    document.addEventListener("scroll", hideTooltip, { capture: true, passive: true, signal: tooltipEvents.signal });
-    document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") hideTooltip();
-    }, { signal: tooltipEvents.signal });
-    document.addEventListener("pointerdown", hideTooltip, { signal: tooltipEvents.signal });
-    window.addEventListener("resize", hideTooltip, { passive: true, signal: tooltipEvents.signal });
-    window.addEventListener("blur", hideTooltip, { signal: tooltipEvents.signal });
     function detailPath() {
       const reading = state3.reading && notes.find((note) => noteKey2(note) === state3.reading);
       const entries = [];
@@ -8130,18 +8133,9 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
     }
     let filtering = false;
     function badge(node4) {
-      if (isDirectory(node4)) {
-        const directory = element3("span", "alg-node-kind", "目录");
-        directory.dataset.algTooltip = "目录用于组织知识，请选择算法叶子阅读笔记";
-        return directory;
-      }
+      if (isDirectory(node4)) return element3("span", "alg-node-kind", "目录");
       const level = levelOf(node4);
-      const el5 = element3("span", `alg-badge alg-tone-${level ? level.tone : "neutral"}`, level ? level.label : node4.color === "parent" ? "目录" : "未分级");
-      const origin = node4.difficultySource?.kind === "user-md" ? "用户颜色文档" : node4.rating?.type === "category" ? "分类基础门槛" : node4.rating?.type === "entry" ? "入口或任务形式" : "本项目逐项定稿";
-      const range = node4.rating?.range;
-      const coverage2 = range && node4.children?.length ? `；覆盖 D${range.min}–D${range.max}` : "";
-      el5.dataset.algTooltip = level ? `学习难度：${level.label}；依据：${origin}${coverage2}${node4.scope ? `。学习范围：${node4.scope}` : ""}${node4.rationale ? `。${node4.rationale}` : ""}` : node4.color === "parent" ? "目录" : "未指定难度";
-      return el5;
+      return element3("span", `alg-badge alg-tone-${level ? level.tone : "neutral"}`, level ? level.label : node4.color === "parent" ? "目录" : "未分级");
     }
     function attributeBadge(node4) {
       const names = attributesOf(node4).map((key) => ATTRIBUTES[key]);
@@ -8190,7 +8184,6 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       if (!target) return;
       id = target.node.id;
       expandedReader?.close();
-      hideTooltip();
       const previous = state3.selectedNode;
       state3.selectedNode = id;
       state3.reading = null;
@@ -8244,7 +8237,6 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       focusRow(id);
     }
     function renderTree() {
-      hideTooltip();
       treeItems.clear();
       tree.replaceChildren();
       visible = [];
@@ -8291,11 +8283,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
           if (attr) metadata2.append(attr);
           copy.append(metadata2);
           row2.append(copy);
-          const count3 = element3("span", "alg-node-count", counts.get(entry2.node.id));
-          count3.title = "当前范围内含子目录的笔记总数";
-          row2.append(count3);
-          row2.dataset.algTooltip = `${entry2.path.join(" / ")}${entry2.node.fullLabel && entry2.node.fullLabel !== entry2.node.label ? `
-${entry2.node.fullLabel}` : ""}`;
+          row2.append(element3("span", "alg-node-count", counts.get(entry2.node.id)));
           if (opts.canManage && typeof opts.onAddTopic === "function") {
             const add = button6("＋", "alg-add-topic", (event) => {
               event.stopPropagation();
@@ -8430,7 +8418,6 @@ ${entry2.node.fullLabel}` : ""}`;
       return card;
     }
     function renderPane() {
-      hideTooltip();
       expandedReader?.setPath(detailPath());
       pane.replaceChildren();
       const selected2 = byId.get(state3.selectedNode);
@@ -8446,6 +8433,8 @@ ${entry2.node.fullLabel}` : ""}`;
         actions.append(back, button6("打开详情 ↗", "alg-button reading-detail-trigger alg-open-detail", openDetail));
         const favorite = noteFavoriteControl({ note: reading, isFavorite: opts.isFavorite, onToggleFavorite: opts.onToggleFavorite });
         if (favorite) actions.append(favorite);
+        const exportButton = opts.exportMarkdownButton?.(reading);
+        if (exportButton) actions.append(exportButton);
         const management2 = opts.noteActions?.(reading, { isFullscreen: () => Boolean(expandedReader) });
         if (management2) actions.append(management2);
         pane.append(actions, breadcrumbs(reading.nodeId));
@@ -8600,9 +8589,6 @@ ${entry2.node.fullLabel}` : ""}`;
       destroy() {
         if (disposed) return;
         expandedReader?.close();
-        hideTooltip();
-        tooltipEvents.abort();
-        tooltip.remove();
         treeItems.clear();
         state3.treeScroll = treeScroller.scrollTop;
         state3.paneScroll = pane.scrollTop;
@@ -11320,6 +11306,7 @@ ${entry2.node.fullLabel}` : ""}`;
           openAlgorithmNoteEditor();
         },
         renderMarkdown,
+        exportMarkdownButton: options.exportMarkdownButton,
         authorName: authorName2,
         formatDate: date,
         isFavorite: options.isFavorite,
@@ -11508,7 +11495,8 @@ ${entry2.node.fullLabel}` : ""}`;
       append(article, title, meta, tags(note));
       const favorite = noteFavoriteControl({ note, isFavorite: options.isFavorite, onToggleFavorite: options.onToggleFavorite, onError: (cause) => toast(errorMessage(cause)) });
       const management = noteActions(note, () => ({ view: "path", gateId }));
-      if (favorite || management) article.append(append(element5("div", "reading-detail-actions"), favorite, management));
+      const exportButton = options.exportMarkdownButton?.(note);
+      if (favorite || management || exportButton) article.append(append(element5("div", "reading-detail-actions"), favorite, exportButton, management));
       article.append(body);
       pane.append(article);
       holder.append(pane);
@@ -12509,11 +12497,11 @@ ${item.body}`);
           star.setAttribute("aria-pressed", String(options.isFavorite(item)));
           top.append(star);
         }
-        if (canEdit(item)) {
-          const controls = el3("div", "trick-reader-actions");
-          controls.append(action2("编辑", "button secondary trick-edit", () => edit(item)), action2("删除", "button subtle trick-delete", () => showDelete(item)));
-          top.append(controls);
-        }
+        const controls = el3("div", "trick-reader-actions");
+        const exportButton = options.exportMarkdownButton?.(item);
+        if (exportButton) controls.append(exportButton);
+        if (canEdit(item)) controls.append(action2("编辑", "button secondary trick-edit", () => edit(item)), action2("删除", "button subtle trick-delete", () => showDelete(item)));
+        if (controls.childElementCount) top.append(controls);
         const intro = el3("p", "trick-reader-intro", item.introduction), body = el3("div", "markdown-body trick-content");
         options.renderMarkdown(body, item.body, true);
         reader.append(top, el3("h2", "trick-reader-title", item.title), author(item), intro, renderRecommendation(item.recommendation, item), body);
@@ -12632,6 +12620,8 @@ ${item.body}`);
         });
         star.setAttribute("aria-pressed", "true");
         top.append(star);
+        const exportButton = options.exportMarkdownButton?.(entry2.record);
+        if (exportButton) top.append(exportButton);
         const actions = entry2.type === "algorithm" ? options.noteActions(entry2.record) : null;
         if (actions) top.append(actions);
         article.append(el4("span", "favorite-kind", labels[entry2.type]), el4("h2", "favorite-reader-title", entry2.record.title || "未命名内容"), el4("p", "favorite-reader-meta", `${options.authorName(entry2.record.author)} · ${options.date(entry2.record.updatedAt)}`));
@@ -12787,6 +12777,7 @@ ${item.body}`);
       const message = typeof error === "string" ? error : error?.message || "操作未完成，请稍后重试";
       return message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, "");
     }
+    const exportMarkdownButton = createMarkdownExportButton({ save: bridge3?.exportMarkdown?.bind(bridge3), toast, errorMessage });
     function key(record2) {
       const id = String(record2.id ?? record2.number ?? `${record2.platform}:${record2.pid}:${record2.url}`);
       return record2.kind !== "local" && record2.sourceKey && record2.sourceKey !== "https://api.github.com|qmx-acm-data/2026" ? `${record2.sourceKey}:${id}` : id;
@@ -13083,7 +13074,7 @@ ${item.body}`);
       s.local = value;
     }, getAccount: () => s.account, getPermissions: () => s.permissions, getView: () => s.view, getLibraryScope: () => s.libraryScope, getSelected: () => s.selected, setSelected: (value) => {
       s.selected = value;
-    }, getComments: () => s.comments, getBusy: () => s.busy, setBusy, getLoading: () => s.loading, getError: () => s.error, getRecords: records, key, isLocal, visibleLocal, canEditRemote, sameRepo, platformCode, authorName: authorName2, date, quotaBlocked, renderMarkdown, persistLocal, call, render: render7, clearFilters, openSubmit: (record2) => editor2.openSubmit(record2), openLocalSolution: (record2) => editor2.openLocalSolution(record2), deleteRecord: (record2) => editor2.deleteRecord(record2), deleteDiscussion: (record2) => editor2.deleteDiscussion(record2), openExternal, toast, errorMessage });
+    }, getComments: () => s.comments, getBusy: () => s.busy, setBusy, getLoading: () => s.loading, getError: () => s.error, getRecords: records, key, isLocal, visibleLocal, canEditRemote, sameRepo, platformCode, authorName: authorName2, date, quotaBlocked, renderMarkdown, exportMarkdownButton, persistLocal, call, render: render7, clearFilters, openSubmit: (record2) => editor2.openSubmit(record2), openLocalSolution: (record2) => editor2.openLocalSolution(record2), deleteRecord: (record2) => editor2.deleteRecord(record2), deleteDiscussion: (record2) => editor2.deleteDiscussion(record2), openExternal, toast, errorMessage });
     const { openDetail, closeDetail, renderDetail, loadComments, changeLocal } = reader;
     function navigate(view) {
       if (!views[view]) return;
@@ -13226,14 +13217,14 @@ ${item.body}`);
       s.algorithmOverrides = value;
     }, getAlgorithmTree: () => s.algorithmTree, setAlgorithmTree: (value) => {
       s.algorithmTree = value;
-    }, getAccount: () => s.account, getPermissions: () => s.permissions, getLocal: () => s.local, getBusy: () => s.busy, getReadingDetail: () => ReadingDetail, accountId, repo, repoSource, uuid, setBusy, persistLocal, call, openExternal, render: render7, renderMarkdown, authorName: authorName2, date, tags, toast, errorMessage });
+    }, getAccount: () => s.account, getPermissions: () => s.permissions, getLocal: () => s.local, getBusy: () => s.busy, getReadingDetail: () => ReadingDetail, accountId, repo, repoSource, uuid, setBusy, persistLocal, call, openExternal, render: render7, renderMarkdown, exportMarkdownButton, authorName: authorName2, date, tags, toast, errorMessage });
     const { renderAlgorithmNotes } = algorithms;
     const favoriteHost = element5("section", "favorites-workspace");
     favoriteHost.id = "favorites-panel";
     favoriteHost.hidden = true;
     favoriteHost.setAttribute("aria-label", "统一个人收藏");
     $("#library-panel").before(favoriteHost);
-    const favorites = createFavoritesWorkspace({ host: favoriteHost, getEntries: favoriteEntries, getContext: () => JSON.stringify([repoSource(), accountId()]), isFavorite: favorite, toggle: toggleFavorite, noteActions: (note) => algorithms.noteActions(note), renderMarkdown, renderSolution: (record2, host) => reader.renderDetail(record2, host), authorName: authorName2, date, errorMessage, toast });
+    const favorites = createFavoritesWorkspace({ host: favoriteHost, getEntries: favoriteEntries, getContext: () => JSON.stringify([repoSource(), accountId()]), isFavorite: favorite, toggle: toggleFavorite, noteActions: (note) => algorithms.noteActions(note), renderMarkdown, exportMarkdownButton, renderSolution: (record2, host) => reader.renderDetail(record2, host), authorName: authorName2, date, errorMessage, toast });
     let trickAlgorithmTree;
     let trickTagCatalog;
     let trickAlgorithmOptions = [];
@@ -13288,6 +13279,7 @@ ${item.body}`);
         return bridge3.deleteTrick(input2);
       },
       renderMarkdown,
+      exportMarkdownButton,
       toast,
       errorMessage,
       isFavorite: (item) => favorite({ ...item }),

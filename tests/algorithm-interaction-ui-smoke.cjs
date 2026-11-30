@@ -11,17 +11,11 @@ const entries = [];
   entries.push({ node, ancestors });
   (node.children || []).forEach(child => walk(child, [...ancestors, node]));
 })(tree);
-const byId = new Map(entries.map(entry => [entry.node.id, entry]));
 const levels = { basic: '入门', beginner: '初级', intermediate: '中级', advanced: '高级', expert: '挑战' };
 const topic = entries.find(({ node }) => levels[node.color] && !node.children?.length);
 assert.ok(topic, 'built directory contains a graded algorithm for nested badge coverage');
 const rowSelector = id => `.alg-tree-item[data-node-id="${id}"] > .alg-tree-row`;
 const itemSelector = id => `.alg-tree-item[data-node-id="${id}"]`;
-const rowText = id => {
-  const { node, ancestors } = byId.get(id);
-  return [...ancestors, node].map(node => node.label).join(' / ')
-    + (node.fullLabel && node.fullLabel !== node.label ? `\n${node.fullLabel}` : '');
-};
 
 async function openAlgorithms(browser, errors) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'no-preference' });
@@ -57,53 +51,32 @@ async function openAlgorithms(browser, errors) {
   return page;
 }
 
-async function immediateTooltip(page, selector, expected, label) {
-  const result = await page.locator(selector).evaluate(target => {
-    target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
-    // Inspect in the dispatching task: Playwright auto-waiting would hide a
-    // delayed tooltip regression and cannot establish immediate feedback.
-    const tooltip = document.querySelector('[role="tooltip"]');
-    const rect = tooltip?.getBoundingClientRect();
-    return {
-      visible: Boolean(tooltip && !tooltip.hidden && getComputedStyle(tooltip).visibility !== 'hidden' && rect.width && rect.height),
-      text: tooltip?.textContent,
-      described: Boolean(tooltip?.id && (target.closest('[aria-describedby]')?.getAttribute('aria-describedby') || '').split(/\s+/).includes(tooltip.id)),
-    };
-  });
-  assert.ok(result.visible, `${label}: tooltip must be visible synchronously after pointerover`);
-  if (expected instanceof RegExp) assert.match(result.text, expected, `${label}: tooltip text`);
-  else assert.equal(result.text, expected, `${label}: tooltip text`);
-  assert.ok(result.described, `${label}: tooltip is associated with its trigger`);
+async function assertNoTreeTooltip(page, label) {
+  assert.equal(await page.locator('.alg-tooltip, [role="tooltip"]:visible').count(), 0, `${label}: no floating tooltip`);
 }
 
-async function assertTooltipHidden(page, label) {
-  assert.equal(await page.locator('[role="tooltip"]:visible').count(), 0, label);
+async function checkTreeHover(page, label) {
+  const row = page.locator(rowSelector(topic.node.id));
+  const parent = page.locator(rowSelector(topic.ancestors.at(-1).id));
+  const badge = row.locator('.alg-badge');
+  const count = row.locator('.alg-node-count');
+  assert.equal(await badge.textContent(), levels[topic.node.color], `${label}: difficulty badge label`);
+  assert.equal(await count.getAttribute('title'), null, `${label}: note count has no native tooltip`);
+  for (const trigger of [row, row.locator('.alg-tree-label'), badge, count, parent.locator('.alg-node-kind')]) {
+    await trigger.hover();
+    await assertNoTreeTooltip(page, label);
+  }
 }
 
-async function assertTooltipClamped(page, label) {
-  const bounds = await page.locator('[role="tooltip"]:visible').evaluate(element => {
-    const rect = element.getBoundingClientRect();
-    return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: innerWidth, height: innerHeight };
-  });
-  assert.ok(bounds.left >= -0.5 && bounds.right <= bounds.width + 0.5 && bounds.top >= -0.5 && bounds.bottom <= bounds.height + 0.5,
-    `${label}: tooltip stays within the viewport: ${JSON.stringify(bounds)}`);
-}
-
-async function checkTooltipsAndSelection(page, theme) {
+async function checkTreeSelection(page, theme) {
   await page.locator('#theme-select').selectOption(theme);
   await page.waitForFunction(theme => document.body.dataset.theme === theme, theme);
   const target = page.locator(rowSelector(topic.node.id));
-  await target.scrollIntoViewIfNeeded();
-  // Let any real scroll event finish before dispatching a pointer event.
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const selectedBefore = await page.locator('.alg-tree-item[aria-selected="true"]').getAttribute('data-node-id');
-  await immediateTooltip(page, rowSelector(topic.node.id), rowText(topic.node.id), `${theme} row`);
-  await immediateTooltip(page, `${rowSelector(topic.node.id)} .alg-tree-label`, rowText(topic.node.id), `${theme} nested row label`);
-  await immediateTooltip(page, `${rowSelector(topic.node.id)} .alg-badge`, new RegExp(`^学习难度：${levels[topic.node.color]}；依据：`), `${theme} nested badge`);
-  if (topic.node.scope) assert.ok((await page.locator('[role="tooltip"]:visible').textContent()).includes(topic.node.scope), 'badge describes the algorithm scope');
   const otherId = topic.ancestors.at(-1).id;
-  await immediateTooltip(page, rowSelector(otherId), rowText(otherId), `${theme} switching rows replaces badge text`);
+  const selectedBefore = await page.locator('.alg-tree-item[aria-selected="true"]').getAttribute('data-node-id');
+  await checkTreeHover(page, theme);
   assert.equal(await page.locator('.alg-tree-item[aria-selected="true"]').getAttribute('data-node-id'), selectedBefore, 'hover never changes selection');
+  await target.scrollIntoViewIfNeeded();
 
   // Keep references to all visible items and rows across an ordinary selection.
   // This detects tree reconstruction directly, without fragile time thresholds.
@@ -140,24 +113,34 @@ async function checkTooltipsAndSelection(page, theme) {
   assert.ok(hover && (hover.background !== idle.background || hover.border !== idle.border), `${theme}: row hover feedback appears in its pointerover task`);
   assert.equal(await page.locator(itemSelector(topic.node.id)).getAttribute('aria-selected'), 'true', 'hovering another row retains selected state');
 
-  await page.mouse.move(1400, 900);
-  await assertTooltipHidden(page, `${theme}: leaving the algorithm trigger hides the tooltip`);
-  await page.locator(itemSelector(topic.node.id)).focus();
+  const topicItem = page.locator(itemSelector(topic.node.id));
+  await topicItem.focus();
+  await assertNoTreeTooltip(page, `${theme} focused algorithm`);
   await page.keyboard.press('ArrowUp');
   const focused = await page.evaluate(() => document.activeElement.dataset.nodeId);
   assert.ok(focused && focused !== topic.node.id, 'keyboard moves to a different visible row');
-  assert.equal(await page.locator('[role="tooltip"]:visible').textContent(), rowText(focused), `${theme}: keyboard focus exposes its row description`);
-  await page.keyboard.press('Escape');
-  await assertTooltipHidden(page, `${theme}: Escape dismisses keyboard tooltip`);
+  assert.equal(await topicItem.getAttribute('aria-selected'), 'true', 'moving focus retains selection');
+  await assertNoTreeTooltip(page, `${theme} after ArrowUp`);
 
-  await immediateTooltip(page, rowSelector(topic.node.id), rowText(topic.node.id), `${theme} before pointerdown`);
-  await target.dispatchEvent('pointerdown', { pointerType: 'mouse' });
-  await assertTooltipHidden(page, `${theme}: pointerdown dismisses tooltip`);
-  await immediateTooltip(page, rowSelector(topic.node.id), rowText(topic.node.id), `${theme} before native scroll`);
-  const scroller = page.locator('.alg-tree-scroll');
-  await scroller.evaluate(element => { element.scrollTop = element.scrollTop > 0 ? 0 : 100; });
-  await page.waitForFunction(() => !document.querySelector('[role="tooltip"]') || document.querySelector('[role="tooltip"]').hidden);
-  await assertTooltipHidden(page, `${theme}: real scroll dismisses tooltip`);
+  const parentItem = page.locator(itemSelector(otherId));
+  await parentItem.focus();
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await parentItem.getAttribute('aria-expanded'), 'false', 'ArrowLeft collapses the focused directory');
+  assert.equal(await topicItem.count(), 0, 'collapsed directory hides the algorithm');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.nodeId), otherId, 'collapse retains directory focus');
+  await assertNoTreeTooltip(page, `${theme} collapsed directory`);
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await parentItem.getAttribute('aria-expanded'), 'true', 'ArrowRight expands the focused directory');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.nodeId), topic.ancestors.at(-1).children[0].id, 'ArrowRight enters the expanded directory');
+  await parentItem.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await parentItem.getAttribute('aria-selected'), 'true', 'Enter selects the focused directory');
+  await topicItem.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await topicItem.getAttribute('aria-selected'), 'true', 'Enter selects the focused algorithm');
+  assert.equal(await page.locator('.alg-detail-title').textContent(), topic.node.fullLabel || topic.node.label);
+  await assertNoTreeTooltip(page, `${theme} after Enter`);
 }
 
 async function nativeWheelChaining(page, selector, label) {
@@ -207,29 +190,17 @@ async function nativeWheelChaining(page, selector, label) {
   const errors = [];
   try {
     const page = await openAlgorithms(browser, errors);
-    for (const theme of ['light', 'dark']) await checkTooltipsAndSelection(page, theme);
+    for (const theme of ['light', 'dark']) await checkTreeSelection(page, theme);
     await page.setViewportSize({ width: 390, height: 844 });
     for (const theme of ['light', 'dark']) {
       await page.locator('#theme-select').selectOption(theme);
-      await page.locator(rowSelector(topic.node.id)).scrollIntoViewIfNeeded();
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      await immediateTooltip(page, rowSelector(topic.node.id), rowText(topic.node.id), `${theme} 390px row`);
-      await assertTooltipClamped(page, `${theme} 390px row`);
-      await immediateTooltip(page, `${rowSelector(topic.node.id)} .alg-badge`, new RegExp(`^学习难度：${levels[topic.node.color]}；依据：`), `${theme} 390px badge`);
-      await assertTooltipClamped(page, `${theme} 390px badge`);
+      await checkTreeHover(page, `${theme} 390px`);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${theme}: no 390px document overflow`);
     }
     await nativeWheelChaining(page, '.alg-tree-scroll', '390px knowledge tree');
 
-    // Switch modes with a live tooltip: disposal removes it and its listeners.
-    await immediateTooltip(page, rowSelector(topic.node.id), rowText(topic.node.id), 'before switching to learning roadmap');
-    const oldTrigger = await page.locator(rowSelector(topic.node.id)).elementHandle();
     await page.locator('[data-mode="path"]').click();
     await page.locator('.arm').waitFor();
-    assert.equal(await page.locator('.alg-tooltip').count(), 0, 'switching to learning roadmap destroys the tree tooltip');
-    await oldTrigger.evaluate(target => target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })));
-    assert.equal(await page.locator('.alg-tooltip').count(), 0, 'discarded tree cannot recreate a tooltip');
-    await oldTrigger.dispose();
     await page.locator('.arm-actual-button').click();
     // The approved roadmap uses outer-page vertical scrolling and native inner
     // horizontal panning at 100%; retain real wheel coverage for this layout.
@@ -249,11 +220,13 @@ async function nativeWheelChaining(page, selector, label) {
     assert.equal(await graph.evaluate(element => element.scrollTop), 0, 'vertical wheel scrolls the page while graph keeps native horizontal position');
     await page.locator('[data-mode="tree"]').click();
     await page.locator('.alg-browser').waitFor();
-    assert.equal(await page.locator('.alg-tooltip').count(), 1, 'returning to the tree creates exactly one tooltip');
-    assert.equal(await page.locator(itemSelector(tree.id)).getAttribute('aria-selected'), 'true', 'fresh unfiltered tree render resets selection to root');
+    const rootItem = page.locator(itemSelector(tree.id));
+    assert.equal(await rootItem.getAttribute('aria-selected'), 'true', 'fresh unfiltered tree render resets selection to root');
     assert.equal(await page.locator('.alg-tree-item[data-depth="2"]').count(), 0, 'fresh unfiltered tree collapses nested paths');
+    await rootItem.focus();
+    await assertNoTreeTooltip(page, 'focused tree root after returning from the roadmap');
     assert.deepEqual(errors, [], 'no renderer exceptions');
-    console.log('PASS algorithm interactions: synchronous row/nested badge tooltips, switching, hover/selection, retained tree DOM, focus/Escape/leave/pointerdown/scroll, disposal, light/dark, 390px clamp, native tree wheel chaining, roadmap horizontal pan and page scrolling');
+    console.log('PASS algorithm interactions: tooltip-free tree hover and focus, selection, retained tree DOM, keyboard collapse and expansion, mode switching, light/dark, 390px layout, native tree wheel chaining, roadmap horizontal pan and page scrolling');
   } finally {
     await browser.close();
   }

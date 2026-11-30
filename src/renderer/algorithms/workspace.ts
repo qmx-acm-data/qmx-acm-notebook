@@ -203,7 +203,7 @@ export function createAlgorithmWorkspace(options: Options): Controller {
       },
       onSelect(id) { algorithmSelectedNode = id; },
       onUpload(id) { algorithmSelectedNode = id; openAlgorithmNoteEditor(); },
-      renderMarkdown, authorName, formatDate: date,
+      renderMarkdown, exportMarkdownButton: options.exportMarkdownButton, authorName, formatDate: date,
       isFavorite: options.isFavorite, onToggleFavorite: options.onToggleFavorite
     });
     if (algorithmPendingTopic) { const id = algorithmPendingTopic; algorithmPendingTopic = null; algorithmController.selectNode(id); }
@@ -368,7 +368,8 @@ export function createAlgorithmWorkspace(options: Options): Controller {
     append(article, title, meta, tags(note));
     const favorite = noteFavoriteControl({ note, isFavorite: options.isFavorite, onToggleFavorite: options.onToggleFavorite, onError: cause => toast(errorMessage(cause)) });
     const management = noteActions(note, () => ({ view: 'path', gateId }));
-    if (favorite || management) article.append(append(element('div', 'reading-detail-actions'), favorite, management));
+    const exportButton = options.exportMarkdownButton?.(note);
+    if (favorite || management || exportButton) article.append(append(element('div', 'reading-detail-actions'), favorite, exportButton, management));
     article.append(body); pane.append(article); holder.append(pane); $('#algorithm-panel')!.append(holder);
     const path = [];
     const stage = global.QMX_ALGORITHM_LEARNING_PATH?.stages!.find(item => item.gates!.some(gate => gateId ? gate.id === gateId : gate.topicIds!.includes(note.nodeId)));

@@ -828,62 +828,6 @@ var __QMXStandalone = (() => {
     let focusedId = state.selectedNode;
     let disposed = false, expandedReader = null;
     const treeItems = /* @__PURE__ */ new Map();
-    const tooltip = element2("div", "alg-tooltip");
-    tooltip.id = `${uid}-tooltip`;
-    tooltip.setAttribute("role", "tooltip");
-    tooltip.hidden = true;
-    document.body.append(tooltip);
-    const tooltipEvents = new AbortController();
-    let tooltipTarget = null;
-    function hideTooltip() {
-      if (tooltipTarget) {
-        const ids = (tooltipTarget.getAttribute("aria-describedby") || "").split(/\s+/).filter((id) => id && id !== tooltip.id);
-        if (ids.length) tooltipTarget.setAttribute("aria-describedby", ids.join(" "));
-        else tooltipTarget.removeAttribute("aria-describedby");
-      }
-      tooltipTarget = null;
-      tooltip.hidden = true;
-    }
-    function tooltipFor(target) {
-      if (!(target instanceof Element)) return null;
-      const item = target.closest("[data-alg-tooltip]") || target.closest(".alg-tree-item")?.querySelector(":scope > .alg-tree-row[data-alg-tooltip]");
-      return item && (shell.contains(item) || pane.contains(item)) ? item : null;
-    }
-    function showTooltip(target) {
-      if (target === tooltipTarget) return;
-      hideTooltip();
-      if (!target?.dataset.algTooltip) return;
-      tooltipTarget = target;
-      tooltip.textContent = target.dataset.algTooltip;
-      target.setAttribute("aria-describedby", [target.getAttribute("aria-describedby"), tooltip.id].filter(Boolean).join(" "));
-      tooltip.hidden = false;
-      const viewport = window.visualViewport;
-      const left = viewport?.offsetLeft || 0, top2 = viewport?.offsetTop || 0;
-      const width = viewport?.width || innerWidth, height = viewport?.height || innerHeight;
-      tooltip.style.maxWidth = `${Math.min(420, Math.max(0, width - 16))}px`;
-      tooltip.style.maxHeight = `${Math.max(0, height - 16)}px`;
-      const anchor = target.getBoundingClientRect(), rect = tooltip.getBoundingClientRect();
-      tooltip.style.left = `${Math.max(left + 8, Math.min(anchor.left, left + width - rect.width - 8))}px`;
-      const below = anchor.bottom + 8;
-      tooltip.style.top = `${Math.max(top2 + 8, Math.min(below + rect.height <= top2 + height - 8 ? below : anchor.top - rect.height - 8, top2 + height - rect.height - 8))}px`;
-    }
-    document.addEventListener("pointerover", (event) => {
-      if (event.pointerType !== "touch") showTooltip(tooltipFor(event.target));
-    }, { signal: tooltipEvents.signal });
-    document.addEventListener("pointerout", (event) => {
-      if (tooltipTarget && !tooltipTarget.contains(event.relatedTarget)) showTooltip(tooltipFor(event.relatedTarget));
-    }, { signal: tooltipEvents.signal });
-    document.addEventListener("focusin", (event) => showTooltip(tooltipFor(event.target)), { signal: tooltipEvents.signal });
-    document.addEventListener("focusout", (event) => {
-      if (tooltipTarget && !tooltipTarget.contains(event.relatedTarget)) hideTooltip();
-    }, { signal: tooltipEvents.signal });
-    document.addEventListener("scroll", hideTooltip, { capture: true, passive: true, signal: tooltipEvents.signal });
-    document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") hideTooltip();
-    }, { signal: tooltipEvents.signal });
-    document.addEventListener("pointerdown", hideTooltip, { signal: tooltipEvents.signal });
-    window.addEventListener("resize", hideTooltip, { passive: true, signal: tooltipEvents.signal });
-    window.addEventListener("blur", hideTooltip, { signal: tooltipEvents.signal });
     function detailPath() {
       const reading = state.reading && notes.find((note) => noteKey2(note) === state.reading);
       const entries = [];
@@ -907,18 +851,9 @@ var __QMXStandalone = (() => {
     }
     let filtering = false;
     function badge(node) {
-      if (isDirectory(node)) {
-        const directory = element2("span", "alg-node-kind", "目录");
-        directory.dataset.algTooltip = "目录用于组织知识，请选择算法叶子阅读笔记";
-        return directory;
-      }
+      if (isDirectory(node)) return element2("span", "alg-node-kind", "目录");
       const level = levelOf(node);
-      const el = element2("span", `alg-badge alg-tone-${level ? level.tone : "neutral"}`, level ? level.label : node.color === "parent" ? "目录" : "未分级");
-      const origin = node.difficultySource?.kind === "user-md" ? "用户颜色文档" : node.rating?.type === "category" ? "分类基础门槛" : node.rating?.type === "entry" ? "入口或任务形式" : "本项目逐项定稿";
-      const range = node.rating?.range;
-      const coverage = range && node.children?.length ? `；覆盖 D${range.min}–D${range.max}` : "";
-      el.dataset.algTooltip = level ? `学习难度：${level.label}；依据：${origin}${coverage}${node.scope ? `。学习范围：${node.scope}` : ""}${node.rationale ? `。${node.rationale}` : ""}` : node.color === "parent" ? "目录" : "未指定难度";
-      return el;
+      return element2("span", `alg-badge alg-tone-${level ? level.tone : "neutral"}`, level ? level.label : node.color === "parent" ? "目录" : "未分级");
     }
     function attributeBadge(node) {
       const names = attributesOf(node).map((key) => ATTRIBUTES[key]);
@@ -967,7 +902,6 @@ var __QMXStandalone = (() => {
       if (!target) return;
       id = target.node.id;
       expandedReader?.close();
-      hideTooltip();
       const previous = state.selectedNode;
       state.selectedNode = id;
       state.reading = null;
@@ -1021,7 +955,6 @@ var __QMXStandalone = (() => {
       focusRow(id);
     }
     function renderTree() {
-      hideTooltip();
       treeItems.clear();
       tree.replaceChildren();
       visible = [];
@@ -1068,11 +1001,7 @@ var __QMXStandalone = (() => {
           if (attr) metadata.append(attr);
           copy.append(metadata);
           row.append(copy);
-          const count = element2("span", "alg-node-count", counts.get(entry.node.id));
-          count.title = "当前范围内含子目录的笔记总数";
-          row.append(count);
-          row.dataset.algTooltip = `${entry.path.join(" / ")}${entry.node.fullLabel && entry.node.fullLabel !== entry.node.label ? `
-${entry.node.fullLabel}` : ""}`;
+          row.append(element2("span", "alg-node-count", counts.get(entry.node.id)));
           if (opts.canManage && typeof opts.onAddTopic === "function") {
             const add = button2("＋", "alg-add-topic", (event) => {
               event.stopPropagation();
@@ -1207,7 +1136,6 @@ ${entry.node.fullLabel}` : ""}`;
       return card;
     }
     function renderPane() {
-      hideTooltip();
       expandedReader?.setPath(detailPath());
       pane.replaceChildren();
       const selected = byId.get(state.selectedNode);
@@ -1223,6 +1151,8 @@ ${entry.node.fullLabel}` : ""}`;
         actions.append(back, button2("打开详情 ↗", "alg-button reading-detail-trigger alg-open-detail", openDetail));
         const favorite = noteFavoriteControl({ note: reading, isFavorite: opts.isFavorite, onToggleFavorite: opts.onToggleFavorite });
         if (favorite) actions.append(favorite);
+        const exportButton = opts.exportMarkdownButton?.(reading);
+        if (exportButton) actions.append(exportButton);
         const management2 = opts.noteActions?.(reading, { isFullscreen: () => Boolean(expandedReader) });
         if (management2) actions.append(management2);
         pane.append(actions, breadcrumbs(reading.nodeId));
@@ -1377,9 +1307,6 @@ ${entry.node.fullLabel}` : ""}`;
       destroy() {
         if (disposed) return;
         expandedReader?.close();
-        hideTooltip();
-        tooltipEvents.abort();
-        tooltip.remove();
         treeItems.clear();
         state.treeScroll = treeScroller.scrollTop;
         state.paneScroll = pane.scrollTop;

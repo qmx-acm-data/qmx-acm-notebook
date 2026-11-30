@@ -152,6 +152,7 @@ export interface AppArguments {
   formatCode: [source: string, lang: string];
   cancelLogin: [];
   exportLocal: [];
+  exportMarkdown: [input: unknown];
 }
 export type Handle = <K extends keyof AppArguments>(name: K, fn: (...args: AppArguments[K]) => unknown) => void;
 export interface BoundaryModule {

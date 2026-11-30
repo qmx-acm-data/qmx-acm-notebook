@@ -119,6 +119,10 @@ export function createLibraryReader(options: Options): Controller {
     });
     favoriteButton.setAttribute('aria-pressed', String(favorite(record)));
     const actions = append(element('div', 'detail-actions'), favoriteButton, button('原题 ↗', 'button subtle', () => openExternal(record.problemUrl || record.url)));
+    if (record.kind === 'document' || isLocal(record)) {
+      const exportButton = options.exportMarkdownButton?.(record);
+      if (exportButton) actions.append(exportButton);
+    }
     if (record.kind === 'document') {
       const localSolution = button('＋ 本地题解', 'button subtle public-local-solution', () => openLocalSolution(record));
       localSolution.id = 'local-solution-button'; localSolution.title = '为这道题写自己的本地题解；已有本地记录时继续编辑';

@@ -29,6 +29,7 @@ export interface LibraryReaderOptions {
   date(value: unknown): string;
   quotaBlocked(): boolean;
   renderMarkdown(container: HTMLElement, body: unknown, withOutline?: boolean): void;
+  exportMarkdownButton?: import('../src/renderer/reading/markdown-export').MarkdownExportButton;
   persistLocal(): Promise<unknown>;
   call(name: 'getComments', number: import('./app').AppRecord['number']): Promise<import('./app').AppComment[] | { comments?: import('./app').AppComment[] }>;
   call(name: 'comment', payload: { number: import('./app').AppRecord['number']; repo: import('./app').AppRecord['repo']; body: string }): Promise<import('./app').AppResponse>;
