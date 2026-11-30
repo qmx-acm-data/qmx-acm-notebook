@@ -55,6 +55,7 @@ export interface AlgorithmBrowserOptions {
   authorName?: (author: unknown) => unknown;
   formatDate?: (value: unknown) => unknown;
   renderMarkdown?: (host: HTMLElement, markdown: string, withOutline?: boolean) => void;
+  exportMarkdownButton?: import('../src/renderer/reading/markdown-export').MarkdownExportButton;
   isFavorite?: (note: AlgorithmBrowserNote) => boolean;
   onToggleFavorite?: (note: AlgorithmBrowserNote) => Promise<void>;
 }

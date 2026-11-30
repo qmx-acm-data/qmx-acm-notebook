@@ -27,6 +27,7 @@ export interface TrickWorkspaceOptions {
   save: (input: SaveTrickInput) => Promise<Trick>;
   remove: (input: DeleteTrickInput) => Promise<unknown>;
   renderMarkdown: (host: HTMLElement, source: string, withOutline?: boolean) => void;
+  exportMarkdownButton?: import('../reading/markdown-export.js').MarkdownExportButton;
   toast: (message: string) => void;
   isFavorite?: (item: Trick) => boolean;
   onToggleFavorite?: (item: Trick) => Promise<void>;
@@ -539,10 +540,11 @@ export function createTrickWorkspace(options: TrickWorkspaceOptions) {
           void options.onToggleFavorite!(item).then(() => { star.textContent = options.isFavorite!(item) ? '★ 已收藏' : '☆ 收藏'; star.setAttribute('aria-pressed', String(options.isFavorite!(item))); }).catch(cause => options.toast(options.errorMessage(cause)));
         }); star.setAttribute('aria-pressed', String(options.isFavorite(item))); top.append(star);
       }
-      if (canEdit(item)) {
-        const controls = el('div', 'trick-reader-actions');
-        controls.append(action('编辑', 'button secondary trick-edit', () => edit(item)), action('删除', 'button subtle trick-delete', () => showDelete(item))); top.append(controls);
-      }
+      const controls = el('div', 'trick-reader-actions');
+      const exportButton = options.exportMarkdownButton?.(item);
+      if (exportButton) controls.append(exportButton);
+      if (canEdit(item)) controls.append(action('编辑', 'button secondary trick-edit', () => edit(item)), action('删除', 'button subtle trick-delete', () => showDelete(item)));
+      if (controls.childElementCount) top.append(controls);
       const intro = el('p', 'trick-reader-intro', item.introduction), body = el('div', 'markdown-body trick-content');
       options.renderMarkdown(body, item.body, true);
       reader.append(top, el('h2', 'trick-reader-title', item.title), author(item), intro, renderRecommendation(item.recommendation, item), body); host.append(reader); return;

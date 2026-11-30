@@ -14,7 +14,7 @@ const methods = [
   'bootstrap', 'sync', 'submit', 'comment', 'openExternal', 'openAuthUrl', 'formatCode',
   'saveSettings', 'login', 'logout', 'saveClistCredentials', 'clearClistCredentials', 'getClistStatus',
   'cancelLogin', 'getComments', 'propose',
-  'updateLocal', 'exportLocal', 'saveDocument', 'saveTrick', 'deleteTrick', 'saveAlgorithmTopic', 'updateAlgorithmTopic', 'deleteAlgorithmTopic', 'saveLearningGate', 'saveLearningCurriculum', 'saveAlgorithmNodeContent', 'saveAlgorithmNote', 'deleteAlgorithmNote',
+  'updateLocal', 'exportLocal', 'exportMarkdown', 'saveDocument', 'saveTrick', 'deleteTrick', 'saveAlgorithmTopic', 'updateAlgorithmTopic', 'deleteAlgorithmTopic', 'saveLearningGate', 'saveLearningCurriculum', 'saveAlgorithmNodeContent', 'saveAlgorithmNote', 'deleteAlgorithmNote',
   'deleteDocument', 'deleteIssue', 'refreshAccount', 'checkStartupUpdates', 'checkForUpdates',
   'downloadUpdate', 'installUpdate', 'getTagCatalog', 'requestTag', 'getTagReview', 'reviewTag'
 ];
@@ -57,11 +57,10 @@ const implementations = [
 ];
 
 for (const [label, readCode] of implementations) {
-  test(`${label}: preload exposes the exact 68 methods in order and forwards every argument`, async () => {
+  test(`${label}: preload exposes only the listed methods in order and forwards every argument`, async () => {
     const calls = [], result = { saved: true };
     const pending = Promise.resolve(result);
     const { bridge } = loadPreload(readCode(), (...args) => { calls.push(args); return pending; });
-    assert.equal(methods.length, 68);
     assert.deepEqual(Object.keys(bridge), [...methods, 'onAuthProgress', 'onUpdateProgress']);
     for (const name of methods) {
       const payload = { method: name }, sequence = [name, undefined];

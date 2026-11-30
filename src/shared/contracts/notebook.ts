@@ -79,6 +79,7 @@ export interface ServiceMethods {
   getComments(number: CommentNumber): Promise<CommentSnapshot[]>;
   propose(record: DocumentWriteInput): Promise<SavedDocument>;
   saveDocument(record: DocumentWriteInput): Promise<SavedDocument>;
+  exportMarkdown(input: { filename: string; body: string }): Promise<boolean>;
   saveTrick(input: SaveTrickInput): Promise<Trick>;
   deleteTrick(input: DeleteTrickInput): Promise<DeletedTrick>;
   saveAlgorithmTopic(data: AlgorithmTopicInput): Promise<AlgorithmTopic>;

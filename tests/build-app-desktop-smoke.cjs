@@ -49,6 +49,16 @@ async function loadTestAdapters(page, appRoot) {
       : fs.readFileSync(path.join(info.root, 'ui/reading-detail.js'), 'utf8');
     assert.equal(reader, fs.readFileSync(path.join(built, 'ui/reading-detail.js'), 'utf8'), 'desktop and tests run identical compiled reader');
     assert.equal(info.version, require('../package.json').version);
+    const exportPath = path.join(profile, '题解验收.md');
+    const markdown = '# 示例\r\n\r\n公式 $x_i$\n\n```mermaid\nflowchart TD\nA --> B\n```\n';
+    await app.evaluate(({ dialog }, destination) => {
+      dialog.showSaveDialog = async (_window, options) => {
+        if (options.defaultPath !== '题解验收.md' || options.filters[0].extensions[0] !== 'md') throw new Error('Unexpected Markdown save options');
+        return { canceled: false, filePath: destination };
+      };
+    }, exportPath);
+    assert.equal(await page.evaluate(body => window.notebook.exportMarkdown({ filename: '题解验收.md', body }), markdown), true);
+    assert.deepEqual(fs.readFileSync(exportPath), Buffer.from(markdown, 'utf8'));
     await loadTestAdapters(page, info.root);
     const loaded = await page.evaluate(async () => {
       const boundary = window.__desktopSmokeAdapters.createNotebookIPC(window.notebook);
