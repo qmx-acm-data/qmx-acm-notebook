@@ -8,6 +8,8 @@ import { Updates } from '../account/updates.js';
 import { CodeBlocks } from '../reading/code-blocks.js';
 import { MarkdownMath } from '../reading/markdown-math.js';
 import { addMarkdownOutline } from '../reading/markdown-outline.js';
+import { markdownFragments, styleMarkdownAlerts } from '../reading/markdown-extras.js';
+import { renderMarkdownMermaid } from '../reading/markdown-mermaid.js';
 import { MarkdownColor } from '../reading/markdown-color.js';
 import { ReadingDetail } from '../reading/reading-detail.js';
 import { createNotebookIPC } from '../ipc/boundary.js';
@@ -374,8 +376,11 @@ import type { FavoriteEntry } from '../favorites/model.js';
       try { const parse = typeof (window as AppWindowAccess).marked!.parse === 'function' ? (window as AppWindowAccess).marked!.parse.bind((window as AppWindowAccess).marked!) : (window as AppWindowAccess).marked!; const html = MarkdownMath ? MarkdownMath.parse(source, (window as AppWindowAccess).marked!) : parse(source);
         if (MarkdownColor) container.replaceChildren(MarkdownColor.sanitize(html, (window as AppWindowAccess).DOMPurify!, container.ownerDocument));
         else container.innerHTML = (window as AppWindowAccess).DOMPurify!.sanitize(html, { FORBID_TAGS: ['style', 'iframe', 'form', 'input', 'button'], FORBID_ATTR: ['style', 'color'] });
+        styleMarkdownAlerts(container);
+        const fragments = markdownFragments(container);
         if (withOutline) addMarkdownOutline(container);
         MarkdownMath?.render(container, (window as AppWindowAccess).katex);
+        renderMarkdownMermaid(container);
         // Prism runs after sanitizing and reads textContent only, so highlighting cannot inject markup.
         $$('pre code', container).forEach(code => { if (code.parentElement && (settingsUI.settingsPreview || s.settings).codeLineNumbers) code.parentElement.classList.add('line-numbers'); highlightCodeBlock(code); });
         // Decorate after Prism: the buttons are app chrome, not sanitized Markdown.
@@ -384,8 +389,12 @@ import type { FavoriteEntry } from '../favorites/model.js';
           event.preventDefault(); const href = link.getAttribute('href');
           if (href?.startsWith('#')) {
             let id; try { id = decodeURIComponent(href.slice(1)); } catch (_) { return; }
-            const target = Array.from(container.querySelectorAll('[id],a[name]')).find(node => node.id === id || node.getAttribute('name') === id);
-            (target || (href === '#' ? container : null))?.scrollIntoView({ block: 'start' });
+            const target = fragments.get(id) ?? (href === '#' ? container : undefined);
+            target?.scrollIntoView({ block: 'start' });
+            if (target && target !== container) {
+              if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
+              target.focus({ preventScroll: true });
+            }
             return;
           }
           openExternal(href);

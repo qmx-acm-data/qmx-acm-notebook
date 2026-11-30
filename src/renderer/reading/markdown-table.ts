@@ -1,3 +1,5 @@
+import { startsFootnoteDefinition } from './markdown-footnotes.js';
+
 type Formula = import('../../../types/markdown').MarkdownFormula;
 type Tokenizer = import('../../../types/markdown').MarkdownTokenizer;
 type Alignment = import('../../../types/markdown').MarkdownTableAlignment;
@@ -55,7 +57,18 @@ function tokenize(source: string, tokenizer: Tokenizer, formula: Formula): Token
   if (headers.length !== aligns.length) return;
   const align: Alignment[] = aligns.map(value => tokenizer.rules.other.tableAlignRight.test(value) ? 'right' : tokenizer.rules.other.tableAlignCenter.test(value) ? 'center' : tokenizer.rules.other.tableAlignLeft.test(value) ? 'left' : null);
   const cells = (values: string[], header: boolean): Cell[] => values.map((text, index) => ({ text, tokens: tokenizer.lexer.inline(text), header, align: align[index] }));
-  const rows = cap[3]?.trim() ? cap[3].replace(tokenizer.rules.other.tableRowBlankLine, '').split('\n') : [];
-  return { type: 'table', raw: cap[0], header: cells(headers, true), align, rows: rows.map(row => cells(splitCells(row, headers.length, formula), false)) };
+  let raw = cap[0], body = cap[3] ?? '';
+  // Marked's table regex predates footnotes and would consume adjacent definitions as cells.
+  let offset = 0;
+  for (const line of body.split('\n')) {
+    if (startsFootnoteDefinition(line)) {
+      raw = raw.slice(0, raw.length - body.length + offset);
+      body = body.slice(0, offset);
+      break;
+    }
+    offset += line.length + 1;
+  }
+  const rows = body.trim() ? body.replace(tokenizer.rules.other.tableRowBlankLine, '').split('\n') : [];
+  return { type: 'table', raw, header: cells(headers, true), align, rows: rows.map(row => cells(splitCells(row, headers.length, formula), false)) };
 }
 export const MarkdownTable: Readonly<Api> = Object.freeze({ tokenize });
