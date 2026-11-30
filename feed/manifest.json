@@ -1,16 +1,16 @@
 {
   "schema": 1,
-  "version": "1.6.3",
+  "version": "1.6.4",
   "runtimeVersion": "40.10.6",
   "base": "../",
   "notes": "",
-  "publishedAt": "2026-11-30T08:10:16.927Z",
+  "publishedAt": "2026-11-30T12:32:30.573Z",
   "files": [
     {
       "path": "resources/app.asar",
-      "size": 41258982,
-      "sha256": "4651f9332b36042cfe39df5677f6758ca28de25b6aad584cc40e85984b812ba0"
+      "size": 41254219,
+      "sha256": "9d32c7970ec4115f0ea925669ecf475be79abac2f7b2ee28f8196e455b5db265"
     }
   ],
-  "signature": "ZqYO7IxM7MSjLotu9nKH2VITU0aAShDVkRzhUR04RA24PPAFlt8wgbisHI8POZCvM9ARAm2JwI4HTsL7OVnHDg=="
+  "signature": "oe7+3K0Osro6GiVEXp/KyFcWC/iShDjaVMV5kF/PvInBA9N1coO0OSxcvc4MoQB7/J2C3+pKVRhm28lJMDd3DA=="
 }
