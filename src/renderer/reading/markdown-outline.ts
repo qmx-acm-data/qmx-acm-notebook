@@ -1,7 +1,7 @@
 /** Build navigation from the sanitized headings of one document. */
 export function addMarkdownOutline(container: HTMLElement): void {
   const headings = [...container.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')]
-    .filter(heading => !heading.closest('blockquote, pre, code'))
+    .filter(heading => !heading.closest('blockquote, pre, code, .markdown-footnotes'))
     .map(heading => ({ heading, label: heading.textContent?.replace(/\s+/g, ' ').trim() ?? '', level: Number(heading.tagName.slice(1)) }))
     .filter(entry => entry.label);
   if (!headings.length) return;

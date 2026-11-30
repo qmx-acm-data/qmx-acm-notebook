@@ -25,6 +25,120 @@ var __QMXStandalone = (() => {
   __export(markdown_table_exports, {
     MarkdownTable: () => MarkdownTable
   });
+
+  // src/renderer/reading/markdown-footnotes.ts
+  var definitionPattern = /^ {0,3}\[\^([^\s[\]\\]+)\]:([^\n]*)/u;
+  var startsFootnoteDefinition = (line) => definitionPattern.test(line);
+  var continuationPattern = /^\n((?:[ \t]*\n)*)(?: {4}| {0,3}\t)([^\n]*)/;
+  var referencePattern = /^\[\^([^\s[\]\\]+)\]/u;
+  var documentNotes;
+  var scopeSequence = 0;
+  function footnoteScope() {
+    const random = globalThis.crypto?.getRandomValues(new Uint32Array(3));
+    return `qmx-footnote-${++scopeSequence}${random ? `-${Array.from(random, (value) => value.toString(36)).join("-")}` : ""}`;
+  }
+  function escapeHtml(value) {
+    return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  var definitionExtension = {
+    name: "notebookFootnoteDefinition",
+    level: "block",
+    start(source) {
+      return /\n {0,3}\[\^[^\s[\]\\]+\]:/u.exec(source)?.index;
+    },
+    tokenizer(source) {
+      const document = documentNotes;
+      if (!document) return;
+      const match = definitionPattern.exec(source);
+      if (!match) return;
+      let end = match[0].length;
+      const lines = [match[2].trimStart()];
+      for (let continuation = continuationPattern.exec(source.slice(end)); continuation; continuation = continuationPattern.exec(source.slice(end))) {
+        end += continuation[0].length;
+        lines.push("\n", continuation[1], continuation[2]);
+      }
+      const label = match[1].toLowerCase();
+      if (!document.definitions.has(label)) {
+        const definition = { tokens: [] };
+        document.definitions.set(label, definition);
+        const { top } = this.lexer.state;
+        this.lexer.state.top = true;
+        try {
+          this.lexer.blockTokens(lines.join(""), definition.tokens);
+        } finally {
+          this.lexer.state.top = top;
+        }
+      }
+      return { type: "notebookFootnoteDefinition", raw: source.slice(0, end) };
+    },
+    renderer() {
+      return "";
+    }
+  };
+  var referenceExtension = {
+    name: "notebookFootnoteReference",
+    level: "inline",
+    start(source) {
+      return source.indexOf("[^");
+    },
+    tokenizer(source) {
+      if (!documentNotes || this.lexer.state.inLink || this.lexer.state.inRawBlock) return;
+      const match = referencePattern.exec(source);
+      if (!match || source[match[0].length] === "(") return;
+      const label = match[1].toLowerCase();
+      if (documentNotes.definitions.has(label)) return { type: "notebookFootnoteReference", raw: match[0], label };
+    },
+    renderer(token) {
+      const document = documentNotes;
+      const label = token.label;
+      if (!document || typeof label !== "string") return escapeHtml(token.raw);
+      if (!document.scope) document.scope = footnoteScope();
+      document.renderDefinition ??= (definition) => this.parser.parse(definition.tokens);
+      let note = document.notes.get(label);
+      if (!note) {
+        note = { number: document.notes.size + 1, references: 0, body: "" };
+        document.notes.set(label, note);
+      }
+      const { number } = note;
+      const reference = ++note.references;
+      const id = `${document.scope}-${number}`;
+      return `<sup class="markdown-footnote-ref" id="${id}-ref-${reference}"><a href="#${id}" aria-label="脚注 ${number}">${number}</a></sup>`;
+    }
+  };
+  function renderNotes(document) {
+    const renderDefinition = document.renderDefinition;
+    if (!renderDefinition) return "";
+    for (const [label, note] of document.notes) {
+      const definition = document.definitions.get(label);
+      if (definition) note.body = renderDefinition(definition);
+    }
+    const items = [];
+    for (const { number, body, references } of document.notes.values()) {
+      const id = `${document.scope}-${number}`;
+      const backlinks = Array.from({ length: references }, (_, index) => {
+        const reference = index + 1;
+        const label = references === 1 ? `返回脚注 ${number} 的引用` : `返回脚注 ${number} 的第 ${reference} 处引用`;
+        return `<a class="markdown-footnote-backref" href="#${id}-ref-${reference}" aria-label="${label}">↩</a>`;
+      }).join(" ");
+      items.push(`<li id="${id}">${body}<span class="markdown-footnote-backrefs">${backlinks}</span></li>`);
+    }
+    return `
+<section class="markdown-footnotes" aria-label="脚注"><p class="markdown-footnotes-title">脚注</p><ol>${items.join("\n")}</ol></section>
+`;
+  }
+  function parse(parseDocument) {
+    const previousDocument = documentNotes;
+    const document = { scope: "", definitions: /* @__PURE__ */ new Map(), notes: /* @__PURE__ */ new Map() };
+    documentNotes = document;
+    try {
+      return parseDocument() + renderNotes(document);
+    } finally {
+      documentNotes = previousDocument;
+    }
+  }
+  var MarkdownFootnotes = Object.freeze({ extensions: [definitionExtension, referenceExtension], parse });
+
+  // src/renderer/reading/markdown-table.ts
   function isEscaped(source, index) {
     let count = 0;
     while (index > 0 && source[--index] === "\\") count++;
@@ -86,8 +200,18 @@ var __QMXStandalone = (() => {
     if (headers.length !== aligns.length) return;
     const align = aligns.map((value) => tokenizer.rules.other.tableAlignRight.test(value) ? "right" : tokenizer.rules.other.tableAlignCenter.test(value) ? "center" : tokenizer.rules.other.tableAlignLeft.test(value) ? "left" : null);
     const cells = (values, header) => values.map((text, index) => ({ text, tokens: tokenizer.lexer.inline(text), header, align: align[index] }));
-    const rows = cap[3]?.trim() ? cap[3].replace(tokenizer.rules.other.tableRowBlankLine, "").split("\n") : [];
-    return { type: "table", raw: cap[0], header: cells(headers, true), align, rows: rows.map((row) => cells(splitCells(row, headers.length, formula), false)) };
+    let raw = cap[0], body = cap[3] ?? "";
+    let offset = 0;
+    for (const line of body.split("\n")) {
+      if (startsFootnoteDefinition(line)) {
+        raw = raw.slice(0, raw.length - body.length + offset);
+        body = body.slice(0, offset);
+        break;
+      }
+      offset += line.length + 1;
+    }
+    const rows = body.trim() ? body.replace(tokenizer.rules.other.tableRowBlankLine, "").split("\n") : [];
+    return { type: "table", raw, header: cells(headers, true), align, rows: rows.map((row) => cells(splitCells(row, headers.length, formula), false)) };
   }
   var MarkdownTable = Object.freeze({ tokenize });
   return __toCommonJS(markdown_table_exports);

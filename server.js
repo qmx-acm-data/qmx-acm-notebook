@@ -21,7 +21,8 @@ const BROWSER_ASSETS = new Set([
     '/node_modules/dompurify/dist/purify.min.js',
     '/node_modules/katex/dist/katex.min.css',
     '/node_modules/katex/dist/katex.min.js',
-    ...['core', 'clike', 'c', 'cpp', 'python', 'java', 'go', 'rust']
+    ...['core', 'markup', 'css', 'clike', 'c', 'cpp', 'python', 'java', 'go', 'rust',
+        'javascript', 'typescript', 'bash', 'json', 'yaml', 'markdown', 'sql']
         .map(name => `/node_modules/prismjs/components/prism-${name}.js`),
     '/node_modules/prismjs/plugins/line-numbers/prism-line-numbers.js',
 ]);

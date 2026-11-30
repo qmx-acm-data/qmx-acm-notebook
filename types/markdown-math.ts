@@ -22,11 +22,14 @@ export interface MarkdownMathExtension {
 export interface MarkdownMathMarkedOptions {
   gfm: true;
   breaks: false;
-  renderer: { checkbox(token: { checked: boolean }): string };
+  renderer: {
+    checkbox(token: { checked: boolean }): string;
+    code(token: { lang?: string; text: string }): string | false;
+  };
   tokenizer: {
     table(this: MarkdownTokenizer, source: string): MarkdownTableToken | false;
   };
-  extensions: MarkdownMathExtension[];
+  extensions: Array<MarkdownMathExtension | import('marked').TokenizerAndRendererExtension>;
 }
 
 export interface MarkdownMathParser {

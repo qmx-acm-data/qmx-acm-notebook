@@ -2816,7 +2816,7 @@
       updateDifficulty();
       saveFilters();
     }
-    function render6(value) {
+    function render7(value) {
       current = value.problem;
       if (current.clistRating === 0) {
         const zeroEstimate = current.estimatedCfRating === 0 || current.difficultyReference?.basis === "clist";
@@ -3008,7 +3008,7 @@
       }
     }
     function syncDrawState() {
-      if (cachedResult && (current !== cachedResult.problem || renderedRevision !== resultRevision)) render6(cachedResult);
+      if (cachedResult && (current !== cachedResult.problem || renderedRevision !== resultRevision)) render7(cachedResult);
       empty.hidden = Boolean(cachedResult || pendingRequest || lastDrawError);
       error.textContent = lastDrawError;
       error.hidden = !lastDrawError;
@@ -3434,6 +3434,118 @@
     return { highlightCodeBlock, decorateCodeBlocks, codeBlockClick };
   }
 
+  // src/renderer/reading/markdown-footnotes.ts
+  var definitionPattern = /^ {0,3}\[\^([^\s[\]\\]+)\]:([^\n]*)/u;
+  var startsFootnoteDefinition = (line) => definitionPattern.test(line);
+  var continuationPattern = /^\n((?:[ \t]*\n)*)(?: {4}| {0,3}\t)([^\n]*)/;
+  var referencePattern = /^\[\^([^\s[\]\\]+)\]/u;
+  var documentNotes;
+  var scopeSequence = 0;
+  function footnoteScope() {
+    const random = globalThis.crypto?.getRandomValues(new Uint32Array(3));
+    return `qmx-footnote-${++scopeSequence}${random ? `-${Array.from(random, (value) => value.toString(36)).join("-")}` : ""}`;
+  }
+  function escapeHtml(value) {
+    return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  var definitionExtension = {
+    name: "notebookFootnoteDefinition",
+    level: "block",
+    start(source) {
+      return /\n {0,3}\[\^[^\s[\]\\]+\]:/u.exec(source)?.index;
+    },
+    tokenizer(source) {
+      const document2 = documentNotes;
+      if (!document2) return;
+      const match2 = definitionPattern.exec(source);
+      if (!match2) return;
+      let end = match2[0].length;
+      const lines = [match2[2].trimStart()];
+      for (let continuation = continuationPattern.exec(source.slice(end)); continuation; continuation = continuationPattern.exec(source.slice(end))) {
+        end += continuation[0].length;
+        lines.push("\n", continuation[1], continuation[2]);
+      }
+      const label = match2[1].toLowerCase();
+      if (!document2.definitions.has(label)) {
+        const definition = { tokens: [] };
+        document2.definitions.set(label, definition);
+        const { top } = this.lexer.state;
+        this.lexer.state.top = true;
+        try {
+          this.lexer.blockTokens(lines.join(""), definition.tokens);
+        } finally {
+          this.lexer.state.top = top;
+        }
+      }
+      return { type: "notebookFootnoteDefinition", raw: source.slice(0, end) };
+    },
+    renderer() {
+      return "";
+    }
+  };
+  var referenceExtension = {
+    name: "notebookFootnoteReference",
+    level: "inline",
+    start(source) {
+      return source.indexOf("[^");
+    },
+    tokenizer(source) {
+      if (!documentNotes || this.lexer.state.inLink || this.lexer.state.inRawBlock) return;
+      const match2 = referencePattern.exec(source);
+      if (!match2 || source[match2[0].length] === "(") return;
+      const label = match2[1].toLowerCase();
+      if (documentNotes.definitions.has(label)) return { type: "notebookFootnoteReference", raw: match2[0], label };
+    },
+    renderer(token) {
+      const document2 = documentNotes;
+      const label = token.label;
+      if (!document2 || typeof label !== "string") return escapeHtml(token.raw);
+      if (!document2.scope) document2.scope = footnoteScope();
+      document2.renderDefinition ??= (definition) => this.parser.parse(definition.tokens);
+      let note = document2.notes.get(label);
+      if (!note) {
+        note = { number: document2.notes.size + 1, references: 0, body: "" };
+        document2.notes.set(label, note);
+      }
+      const { number: number2 } = note;
+      const reference = ++note.references;
+      const id = `${document2.scope}-${number2}`;
+      return `<sup class="markdown-footnote-ref" id="${id}-ref-${reference}"><a href="#${id}" aria-label="脚注 ${number2}">${number2}</a></sup>`;
+    }
+  };
+  function renderNotes(document2) {
+    const renderDefinition = document2.renderDefinition;
+    if (!renderDefinition) return "";
+    for (const [label, note] of document2.notes) {
+      const definition = document2.definitions.get(label);
+      if (definition) note.body = renderDefinition(definition);
+    }
+    const items = [];
+    for (const { number: number2, body, references } of document2.notes.values()) {
+      const id = `${document2.scope}-${number2}`;
+      const backlinks = Array.from({ length: references }, (_, index) => {
+        const reference = index + 1;
+        const label = references === 1 ? `返回脚注 ${number2} 的引用` : `返回脚注 ${number2} 的第 ${reference} 处引用`;
+        return `<a class="markdown-footnote-backref" href="#${id}-ref-${reference}" aria-label="${label}">↩</a>`;
+      }).join(" ");
+      items.push(`<li id="${id}">${body}<span class="markdown-footnote-backrefs">${backlinks}</span></li>`);
+    }
+    return `
+<section class="markdown-footnotes" aria-label="脚注"><p class="markdown-footnotes-title">脚注</p><ol>${items.join("\n")}</ol></section>
+`;
+  }
+  function parse(parseDocument) {
+    const previousDocument = documentNotes;
+    const document2 = { scope: "", definitions: /* @__PURE__ */ new Map(), notes: /* @__PURE__ */ new Map() };
+    documentNotes = document2;
+    try {
+      return parseDocument() + renderNotes(document2);
+    } finally {
+      documentNotes = previousDocument;
+    }
+  }
+  var MarkdownFootnotes = Object.freeze({ extensions: [definitionExtension, referenceExtension], parse });
+
   // src/renderer/reading/markdown-table.ts
   function isEscaped(source, index) {
     let count3 = 0;
@@ -3496,10 +3608,37 @@
     if (headers.length !== aligns.length) return;
     const align = aligns.map((value) => tokenizer.rules.other.tableAlignRight.test(value) ? "right" : tokenizer.rules.other.tableAlignCenter.test(value) ? "center" : tokenizer.rules.other.tableAlignLeft.test(value) ? "left" : null);
     const cells = (values, header) => values.map((text3, index) => ({ text: text3, tokens: tokenizer.lexer.inline(text3), header, align: align[index] }));
-    const rows = cap[3]?.trim() ? cap[3].replace(tokenizer.rules.other.tableRowBlankLine, "").split("\n") : [];
-    return { type: "table", raw: cap[0], header: cells(headers, true), align, rows: rows.map((row2) => cells(splitCells(row2, headers.length, formula2), false)) };
+    let raw = cap[0], body = cap[3] ?? "";
+    let offset = 0;
+    for (const line of body.split("\n")) {
+      if (startsFootnoteDefinition(line)) {
+        raw = raw.slice(0, raw.length - body.length + offset);
+        body = body.slice(0, offset);
+        break;
+      }
+      offset += line.length + 1;
+    }
+    const rows = body.trim() ? body.replace(tokenizer.rules.other.tableRowBlankLine, "").split("\n") : [];
+    return { type: "table", raw, header: cells(headers, true), align, rows: rows.map((row2) => cells(splitCells(row2, headers.length, formula2), false)) };
   }
   var MarkdownTable = Object.freeze({ tokenize });
+
+  // src/renderer/reading/markdown-highlight.ts
+  var markdownHighlight = {
+    name: "notebookHighlight",
+    level: "inline",
+    start(source) {
+      return /(?<![=\\])==(?=[^=\s])/.exec(source)?.index;
+    },
+    tokenizer(source) {
+      const match2 = /^==(?=[^=\s])((?:\\[^\r\n]|[^\\=\r\n]|=(?!=))*?)(?<![\s=])==(?!=)/.exec(source);
+      if (!match2 || !match2[1]) return;
+      return { type: "notebookHighlight", raw: match2[0], tokens: this.lexer.inlineTokens(match2[1]) };
+    },
+    renderer(token) {
+      return `<mark>${this.parser.parseInline(token.tokens)}</mark>`;
+    }
+  };
 
   // src/renderer/reading/markdown-math.ts
   var parsers = /* @__PURE__ */ new WeakMap();
@@ -3508,7 +3647,7 @@
     return --scanBudget >= 0;
   }
   var environments = /* @__PURE__ */ new Set(["equation", "equation*", "align", "align*", "alignat", "alignat*", "gather", "gather*", "multline", "multline*", "displaymath", "math", "aligned", "alignedat", "gathered", "split", "cases", "dcases", "matrix", "pmatrix", "bmatrix", "Bmatrix", "vmatrix", "Vmatrix", "smallmatrix", "array"]);
-  var escapeHtml = (value) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  var escapeHtml2 = (value) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   function escaped(source, index) {
     let count3 = 0;
     while (index > 0 && source[--index] === "\\") count3++;
@@ -3622,7 +3761,7 @@
     return { type: block ? "notebookMathBlock" : "notebookMathInline", raw, text: token.text, display: token.display };
   }
   function renderToken(token) {
-    return `<${token.type === "notebookMathBlock" ? "div" : "span"} class="notebook-math-source" data-math-display="${token.display}">${escapeHtml(token.text)}</${token.type === "notebookMathBlock" ? "div" : "span"}>`;
+    return `<${token.type === "notebookMathBlock" ? "div" : "span"} class="notebook-math-source" data-math-display="${token.display}">${escapeHtml2(token.text)}</${token.type === "notebookMathBlock" ? "div" : "span"}>`;
   }
   function mathStart(source) {
     for (let i = 0; i < source.length; i++) {
@@ -3630,21 +3769,29 @@
     }
     return -1;
   }
-  function parse(source, marked) {
+  function parse2(source, marked) {
     let parser = parsers.get(marked);
     if (!parser) {
       parser = new marked.Marked({
         gfm: true,
         breaks: false,
-        renderer: { checkbox(token) {
-          return `<span class="markdown-task-marker" role="img" aria-label="${token.checked ? "已完成" : "未完成"}">${token.checked ? "☑" : "☐"}</span> `;
-        } },
+        renderer: {
+          checkbox(token) {
+            return `<span class="markdown-task-marker" role="img" aria-label="${token.checked ? "已完成" : "未完成"}">${token.checked ? "☑" : "☐"}</span> `;
+          },
+          code(token) {
+            if (token.lang?.trim().toLowerCase() !== "math") return false;
+            return renderToken({ type: "notebookMathBlock", raw: token.text, text: token.text, display: true });
+          }
+        },
         tokenizer: {
           table(source2) {
             return MarkdownTable?.tokenize(source2, this, formula) || false;
           }
         },
         extensions: [
+          ...MarkdownFootnotes.extensions,
+          markdownHighlight,
           { name: "notebookMathBlock", level: "block", start(source2) {
             const match2 = /(?:^|\n) {0,3}(?:\$\$|\\\[|\\begin\{)/.exec(source2);
             return match2?.index;
@@ -3661,7 +3808,7 @@
     const previousBudget = scanBudget;
     scanBudget = 1e5 + source.length * 30;
     try {
-      return parser.parse(source);
+      return MarkdownFootnotes.parse(() => parser.parse(source));
     } finally {
       scanBudget = previousBudget;
     }
@@ -3685,11 +3832,11 @@
       }
     }
   }
-  var MarkdownMath = Object.freeze({ parse, render: render3 });
+  var MarkdownMath = Object.freeze({ parse: parse2, render: render3 });
 
   // src/renderer/reading/markdown-outline.ts
   function addMarkdownOutline(container) {
-    const headings = [...container.querySelectorAll("h1,h2,h3,h4,h5,h6")].filter((heading) => !heading.closest("blockquote, pre, code")).map((heading) => ({ heading, label: heading.textContent?.replace(/\s+/g, " ").trim() ?? "", level: Number(heading.tagName.slice(1)) })).filter((entry2) => entry2.label);
+    const headings = [...container.querySelectorAll("h1,h2,h3,h4,h5,h6")].filter((heading) => !heading.closest("blockquote, pre, code, .markdown-footnotes")).map((heading) => ({ heading, label: heading.textContent?.replace(/\s+/g, " ").trim() ?? "", level: Number(heading.tagName.slice(1)) })).filter((entry2) => entry2.label);
     if (!headings.length) return;
     const doc = container.ownerDocument;
     const details = doc.createElement("details");
@@ -3719,6 +3866,142 @@
     nav.append(list);
     details.append(summary, nav);
     container.prepend(details);
+  }
+
+  // src/renderer/reading/markdown-extras.ts
+  var alertLabels = { NOTE: "备注", TIP: "提示", IMPORTANT: "重要", WARNING: "警告", CAUTION: "注意" };
+  function styleMarkdownAlerts(container) {
+    for (const quote of container.querySelectorAll("blockquote")) {
+      const paragraph = quote.firstElementChild;
+      const first = paragraph?.firstChild;
+      if (paragraph?.tagName !== "P" || first?.nodeType !== Node.TEXT_NODE) continue;
+      const text3 = first.textContent ?? "";
+      const marker = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(\r?\n|$)/i.exec(text3);
+      const next = first.nextSibling;
+      const hardBreak = next instanceof Element && next.tagName === "BR";
+      if (!marker || !marker[2] && next && !hardBreak) continue;
+      const kind = marker[1].toUpperCase();
+      first.textContent = text3.slice(marker[0].length);
+      if (!marker[2] && hardBreak) next.remove();
+      if (!paragraph.textContent?.trim() && !paragraph.children.length) paragraph.remove();
+      quote.classList.add("markdown-alert", `markdown-alert-${kind.toLowerCase()}`);
+      const label = container.ownerDocument.createElement("p");
+      label.className = "markdown-alert-label";
+      label.textContent = alertLabels[kind];
+      quote.prepend(label);
+    }
+  }
+  function markdownFragments(container) {
+    const fragments = /* @__PURE__ */ new Map();
+    for (const node4 of container.querySelectorAll("[id],a[name]")) {
+      for (const id of [node4.id, node4.getAttribute("name")]) if (id && !fragments.has(id)) fragments.set(id, node4);
+    }
+    for (const heading of container.querySelectorAll("h1,h2,h3,h4,h5,h6")) {
+      const label = heading.textContent?.trim().toLowerCase() ?? "";
+      const base = label.replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, "").replace(/\s+/g, "-");
+      if (!base) continue;
+      let id = base;
+      for (let suffix = 1; fragments.has(id) && fragments.get(id) !== heading; suffix++) id = `${base}-${suffix}`;
+      fragments.set(id, heading);
+    }
+    return fragments;
+  }
+
+  // src/renderer/reading/markdown-mermaid.ts
+  var maxSourceLength = 2e4;
+  var maxSvgLength = 2e6;
+  var framePromise;
+  var sequence2 = 0;
+  function renderer(document2) {
+    if (framePromise) return framePromise;
+    framePromise = new Promise((resolve, reject) => {
+      const frame = document2.createElement("iframe");
+      frame.className = "markdown-mermaid-renderer";
+      frame.title = "Mermaid 渲染器";
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.setAttribute("aria-hidden", "true");
+      frame.tabIndex = -1;
+      frame.src = new URL("./mermaid-frame.html", document2.URL).href;
+      const timeout = window.setTimeout(() => {
+        frame.remove();
+        framePromise = void 0;
+        reject(new Error("Mermaid renderer did not load"));
+      }, 8e3);
+      frame.addEventListener("load", () => {
+        window.clearTimeout(timeout);
+        resolve(frame);
+      }, { once: true });
+      document2.body.append(frame);
+    });
+    return framePromise;
+  }
+  async function render4(document2, source) {
+    const frame = await renderer(document2);
+    const target = frame.contentWindow;
+    if (!target) throw new Error("Mermaid renderer unavailable");
+    const id = ++sequence2;
+    return new Promise((resolve, reject) => {
+      const timeout = window.setTimeout(() => {
+        cleanup();
+        reject(new Error("Mermaid rendering timed out"));
+      }, 1e4);
+      function cleanup() {
+        window.clearTimeout(timeout);
+        window.removeEventListener("message", receive);
+      }
+      function receive(event) {
+        const data = event.data;
+        if (event.source !== target || event.origin !== "null" || data?.id !== id) return;
+        cleanup();
+        const { svg, title } = data.result ?? {};
+        if (typeof svg === "string" && svg.length <= maxSvgLength && typeof title === "string") resolve({ svg, title });
+        else reject(new Error("Invalid Mermaid diagram"));
+      }
+      window.addEventListener("message", receive);
+      target.postMessage({ id, source }, "*");
+    });
+  }
+  function renderMarkdownMermaid(container) {
+    const blocks = [...container.querySelectorAll("pre > code.language-mermaid")].map((code) => ({ code, source: code.textContent ?? "" }));
+    if (!blocks.length) return;
+    void (async () => {
+      await Promise.resolve();
+      for (const [index, { code, source }] of blocks.entries()) {
+        if (!code.isConnected || !container.contains(code)) continue;
+        const pre = code.parentElement;
+        const block = pre?.closest(".code-block") ?? pre;
+        if (!block) continue;
+        try {
+          if (index >= 20 || source.length > maxSourceLength) throw new Error("Diagram limit");
+          const { svg, title } = await render4(container.ownerDocument, source);
+          if (!container.contains(block) || !block.isConnected) continue;
+          const document2 = container.ownerDocument;
+          const image = document2.createElement("img");
+          image.className = "markdown-mermaid-image";
+          image.alt = title;
+          image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+          await image.decode();
+          if (!container.contains(block) || !block.isConnected) continue;
+          const figure = document2.createElement("figure");
+          figure.className = "markdown-mermaid";
+          const preview = document2.createElement("div");
+          preview.className = "markdown-mermaid-preview";
+          preview.append(image);
+          const details = document2.createElement("details");
+          const summary = document2.createElement("summary");
+          summary.textContent = "Mermaid 源码";
+          block.replaceWith(figure);
+          details.append(summary, block);
+          figure.append(preview, details);
+        } catch {
+          if (!container.contains(block) || !block.isConnected) continue;
+          const message = container.ownerDocument.createElement("p");
+          message.className = "markdown-mermaid-error";
+          message.textContent = "Mermaid 图未能渲染，已保留源码。";
+          block.before(message);
+        }
+      }
+    })();
   }
 
   // src/renderer/reading/markdown-color.ts
@@ -3907,7 +4190,7 @@
   }
 
   // src/renderer/library/filters.ts
-  function createFilters({ getRecords, getView, getScope, getTagCatalog, getDailyTagCatalog, getBusy, favorite, mastery, isLocal, isOwnSolution, recordAuthorName: recordAuthorName2, render: render6 }) {
+  function createFilters({ getRecords, getView, getScope, getTagCatalog, getDailyTagCatalog, getBusy, favorite, mastery, isLocal, isOwnSolution, recordAuthorName: recordAuthorName2, render: render7 }) {
     const $ = (selector, root2 = document) => root2.querySelector(selector);
     const $$ = (selector, root2 = document) => Array.from(root2.querySelectorAll(selector));
     function element5(tag, className, text3) {
@@ -3951,7 +4234,7 @@
             setDifficultyPlatform(["CF", "LG"].includes(selected2) ? selected2 : "native");
           }
           updateFacetCounts();
-          render6();
+          render7();
         });
         append(label, input2, element5("span", "", group === "platform" ? platformNames[value] || value : value), element5("small", "", counts.get(value) || 0));
         container.append(label);
@@ -3988,7 +4271,7 @@
             facets[group].clear();
             fillFacetOptions(options, group, values, search.value);
             updateFacetCounts();
-            render6();
+            render7();
           }));
           append(details, summary, popover);
           host.replaceChildren(details);
@@ -4239,7 +4522,7 @@
         facets.tags.clear();
         context.selected.forEach((tag) => facets.tags.add(tag));
         refreshFilters();
-        render6();
+        render7();
       } else {
         const field3 = $("#submit-form").elements.tags;
         field3.value = [...context.selected].join(", ");
@@ -4282,11 +4565,11 @@
       for (const group of Object.keys(facets)) for (const value of facets[group]) chips.append(button10(`${facetNames[group]} · ${group === "platform" ? platformNames[value] || value : value} ×`, "filter-chip", () => {
         facets[group].delete(value);
         refreshFilters();
-        render6();
+        render7();
       }));
       if (range.some((v) => v !== null)) chips.append(button10("难度区间 ×", "filter-chip", () => {
         clearDifficulty();
-        render6();
+        render7();
       }));
       chips.hidden = !chips.children.length;
       $("#range-error").hidden = !(range[0] !== null && range[1] !== null && range[0] > range[1] || range[2] !== null && range[3] !== null && range[2] > range[3]);
@@ -4342,7 +4625,7 @@
       $("#state-filter").value = "";
       Object.values(facets).forEach((set) => set.clear());
       clearDifficulty();
-      render6();
+      render7();
     }
     const luoguLevels4 = ["入门", "普及-", "普及", "普及+/提高-", "提高", "提高+/省选-", "省选/NOI-", "NOI/NOI+/CTS"];
     const luoguTones = ["red", "orange", "yellow", "green", "cyan", "blue", "purple", "black"];
@@ -4412,7 +4695,7 @@
 
   // src/renderer/library/editor.ts
   function createEditor(options) {
-    const { demo, getEditor, setEditor, getLocal, setLocal, getRecords, setRecords, getIssues, setIssues, getComments, getSelected, setSelected, getBusy, setBusy, getAccount, getPermissions, accountId, repo, key, uuid, isLocal, visibleLocal, canEditRemote, sameRepo, records, platformCode, colorRatingInput, renderEditorTags, cancelDraftSave, persistLocal, call, refreshFilters, navigate, render: render6, openDetail, toast, errorMessage } = options;
+    const { demo, getEditor, setEditor, getLocal, setLocal, getRecords, setRecords, getIssues, setIssues, getComments, getSelected, setSelected, getBusy, setBusy, getAccount, getPermissions, accountId, repo, key, uuid, isLocal, visibleLocal, canEditRemote, sameRepo, records, platformCode, colorRatingInput, renderEditorTags, cancelDraftSave, persistLocal, call, refreshFilters, navigate, render: render7, openDetail, toast, errorMessage } = options;
     const $ = (selector) => document.querySelector(selector);
     function element5(tag, className, text3) {
       const node4 = document.createElement(tag);
@@ -4737,7 +5020,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         navigate("public");
         if (remote) {
           setSelected(key(savedRecord));
-          render6();
+          render7();
         } else openDetail(savedRecord);
         toast(remote ? "正式题解已保存到 GitHub" : "已保存本地记录，收藏后可从个人收藏访问");
       } catch (error) {
@@ -4774,7 +5057,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         }
         setSelected(null);
         refreshFilters();
-        render6();
+        render7();
         toast("GitHub 讨论已永久删除");
       } catch (error) {
         toast(`删除讨论失败：${errorMessage(error)}`);
@@ -4811,7 +5094,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         }
         setSelected(null);
         refreshFilters();
-        render6();
+        render7();
         toast(local ? "本地记录已删除" : "GitHub 文档已删除");
       } catch (error) {
         toast(`删除失败：${errorMessage(error)}`);
@@ -4825,7 +5108,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
   // src/renderer/library/reader.ts
   function createLibraryReader(options) {
     const global2 = window;
-    const { demo, stateLabels, getLocal, setLocal, getAccount, getPermissions, getView, getLibraryScope, getSelected, setSelected, getComments, getBusy, setBusy, getLoading, getError, getRecords, key, isLocal, visibleLocal, canEditRemote, sameRepo, platformCode, authorName: authorName2, date, quotaBlocked, renderMarkdown, persistLocal, call, render: render6, clearFilters, openSubmit, openLocalSolution, deleteRecord, deleteDiscussion, openExternal, toast, errorMessage } = options;
+    const { demo, stateLabels, getLocal, setLocal, getAccount, getPermissions, getView, getLibraryScope, getSelected, setSelected, getComments, getBusy, setBusy, getLoading, getError, getRecords, key, isLocal, visibleLocal, canEditRemote, sameRepo, platformCode, authorName: authorName2, date, quotaBlocked, renderMarkdown, persistLocal, call, render: render7, clearFilters, openSubmit, openLocalSolution, deleteRecord, deleteDiscussion, openExternal, toast, errorMessage } = options;
     const $ = (selector, root2 = document) => root2.querySelector(selector);
     const $$ = (selector, root2 = document) => Array.from(root2.querySelectorAll(selector));
     function element5(tag, className, text3) {
@@ -4895,7 +5178,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       readerPosition = { window: global2.scrollY, list: $("#record-list").scrollTop, horizontal: $("#record-list").scrollLeft, panel: $("#detail-panel").scrollTop, focus: document.activeElement };
       focusedDetail = true;
       document.body.classList.add("reading-detail");
-      render6();
+      render7();
       $("#detail-back-button")?.focus();
       global2.scrollTo(0, 0);
     }
@@ -4908,7 +5191,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
     }
     function closeDetail() {
       resetDetail();
-      render6();
+      render7();
       if (readerPosition) {
         $("#record-list").scrollTop = readerPosition.list;
         $("#record-list").scrollLeft = readerPosition.horizontal;
@@ -5017,12 +5300,12 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       setBusy(true);
       const before = structuredClone(getLocal());
       change();
-      render6();
+      render7();
       try {
         await persistLocal();
       } catch (error) {
         setLocal(before);
-        render6();
+        render7();
         toast(`未能保存：${errorMessage(error)}`);
       } finally {
         setBusy(false);
@@ -5417,7 +5700,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       if (message) item.append(element5("p", "library-sync-message", message));
       return item;
     }
-    function render6(state4) {
+    function render7(state4) {
       current = state4;
       section.hidden = false;
       const phase = panelPhase(state4);
@@ -5445,7 +5728,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       refreshing = true;
       try {
         const next = normalizeState(await bridge3.getLibrarySyncStatus());
-        if (!destroyed) render6(next);
+        if (!destroyed) render7(next);
       } catch (failure) {
         if (!destroyed) {
           error.textContent = failure instanceof Error && failure.message.trim() ? failure.message : "题库进度读取失败，请稍后重试。";
@@ -5513,7 +5796,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       void runAction("pause", async () => {
         const pauseSync = bridge3.pauseLibrarySync;
         if (typeof pauseSync !== "function") return;
-        render6(normalizeState(await pauseSync()));
+        render7(normalizeState(await pauseSync()));
         onToast("已请求暂停，正在保存已抓取进度");
       });
     });
@@ -5767,7 +6050,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       item.append(line, gaps, counts);
       return item;
     }
-    function render6(state4) {
+    function render7(state4) {
       current = state4;
       section.hidden = false;
       const phase = panelStatus(state4);
@@ -5818,7 +6101,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       refreshing = true;
       try {
         const [state4] = await Promise.all([bridge3.getDifficultyBackfillStatus(), loadClistStatus()]);
-        if (!destroyed) render6(normalizeState2(state4));
+        if (!destroyed) render7(normalizeState2(state4));
       } catch (failure) {
         if (!destroyed) {
           error.textContent = failure instanceof Error && failure.message.trim() ? failure.message : "CLIST 评分缓存进度读取失败，请稍后重试。";
@@ -5875,14 +6158,14 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
     startButton.addEventListener("click", () => {
       if (actionPending !== null || isRunningState(current) || clist?.configured !== true) return;
       void runAction("start", async () => {
-        render6(normalizeState2(await bridge3.startDifficultyBackfill()));
+        render7(normalizeState2(await bridge3.startDifficultyBackfill()));
         onToast("已开始 CLIST 评分缓存，进度会在后台继续");
       });
     });
     pauseButton.addEventListener("click", () => {
       if (actionPending === "pause" || current?.pauseRequested === true || !(isRunningState(current) || actionPending === "start")) return;
       void runAction("pause", async () => {
-        render6(normalizeState2(await bridge3.pauseDifficultyBackfill()));
+        render7(normalizeState2(await bridge3.pauseDifficultyBackfill()));
         onToast("已请求暂停，CLIST 评分缓存将在当前题目完成后停止");
       });
     });
@@ -6062,7 +6345,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
     function fillSavedUrl() {
       if (!urlEdited && doc.activeElement !== urlInput && current) urlInput.value = current.sourceUrl ?? "";
     }
-    function render6(state4) {
+    function render7(state4) {
       if (destroyed) return;
       current = state4;
       summary.textContent = `有效 CLIST 评分 ${NUMBER_FORMAT3.format(state4.total)} 条`;
@@ -6093,7 +6376,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       const version = actionVersion;
       try {
         const state4 = await bridge3.getClistSharedCacheStatus();
-        if (!destroyed && version === actionVersion) render6(state4);
+        if (!destroyed && version === actionVersion) render7(state4);
       } catch (failure) {
         if (!destroyed && version === actionVersion) showError3(actionFailure ?? failureText(failure));
       } finally {
@@ -6133,14 +6416,14 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         if (kind === "export") {
           const result = await bridge3.exportClistSharedCache();
           if (!destroyed) {
-            render6(result.status);
+            render7(result.status);
             if (!result.canceled) options.onToast?.("CLIST 缓存已导出");
           }
         } else {
           const result = kind === "import" ? await bridge3.importClistSharedCache() : await bridge3.syncClistSharedCache(url);
           if (!destroyed) {
             if (!result.canceled && kind === "sync" && urlRevision === submittedRevision) urlEdited = false;
-            render6(result.status);
+            render7(result.status);
             if (!result.canceled) {
               const text3 = `新增${result.imported} 更新${result.updated} 保留${result.kept} 忽略零值${result.ignored}`;
               resultSummary.textContent = text3;
@@ -6333,7 +6616,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         error.hidden = true;
       }
     }
-    function render6(state4) {
+    function render7(state4) {
       if (destroyed) return;
       const previous = current;
       current = state4;
@@ -6394,7 +6677,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       const requestVersion = version;
       try {
         const [state4] = await Promise.all([api.getClistBulkStatus(), readCredentials(), readBaseline()]);
-        if (!destroyed && requestVersion === version) render6(normalize2(state4));
+        if (!destroyed && requestVersion === version) render7(normalize2(state4));
       } catch (failure) {
         if (!destroyed && requestVersion === version) {
           error.textContent = actionFailure ?? failureText2(failure);
@@ -6421,7 +6704,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       try {
         const value = kind === "start" ? await api.startClistBulkSync() : await api.pauseClistBulkSync();
         if (!destroyed && requestVersion === version) {
-          render6(normalize2(value));
+          render7(normalize2(value));
           options.onToast?.(kind === "start" ? "已开始批量刷新评分，分页更新会在后台继续" : "已请求暂停，当前页完成后停止");
         }
       } catch (failure) {
@@ -6469,7 +6752,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
 
   // src/renderer/account/settings.ts
   function createSettings(options) {
-    const { demo, bridge: bridge3, themeStorage, paletteStorage, getBusy, setBusy, getSettings, setSettings, getAccount, getAuthStatus, getPermissions, setPermissionsRepo, getError, setError, getLocal, repo, repoSource, quotaBlocked, reauthNeeded, call, applyPayload, resetRepositoryData, resetSourceView, clearComments, refreshFilters, render: render6, renderUpdate, updateStatus, sync, writeDemo, toast, errorMessage } = options;
+    const { demo, bridge: bridge3, themeStorage, paletteStorage, getBusy, setBusy, getSettings, setSettings, getAccount, getAuthStatus, getPermissions, setPermissionsRepo, getError, setError, getLocal, repo, repoSource, quotaBlocked, reauthNeeded, call, applyPayload, resetRepositoryData, resetSourceView, clearComments, refreshFilters, render: render7, renderUpdate, updateStatus, sync, writeDemo, toast, errorMessage } = options;
     const $ = (selector, root2 = document) => root2.querySelector(selector);
     function element5(tag, className, text3) {
       const node4 = document.createElement(tag);
@@ -6481,7 +6764,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       children.filter(Boolean).forEach((child) => parent.append(child));
       return parent;
     }
-    const escapeHtml2 = (value) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    const escapeHtml3 = (value) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
     let settingsPreview = null;
     let appearanceBeforePreview = null;
     let editingRepos = [];
@@ -6757,7 +7040,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         }
         const meta = document.createElement("div");
         meta.style.cssText = "min-width:0;flex:1;";
-        meta.innerHTML = `<div><strong>${escapeHtml2(r.name || r.repo)}</strong> ${r.id === editingActiveId ? '<span style="color:var(--accent);font-size:10px;font-weight:600;">[当前使用]</span>' : ""}</div><div style="font-size:10px;color:var(--muted);">${escapeHtml2(r.serverUrl ? r.serverUrl + " · " : "GitHub · ")}${escapeHtml2(r.repo)}</div>`;
+        meta.innerHTML = `<div><strong>${escapeHtml3(r.name || r.repo)}</strong> ${r.id === editingActiveId ? '<span style="color:var(--accent);font-size:10px;font-weight:600;">[当前使用]</span>' : ""}</div><div style="font-size:10px;color:var(--muted);">${escapeHtml3(r.serverUrl ? r.serverUrl + " · " : "GitHub · ")}${escapeHtml3(r.repo)}</div>`;
         const actions = document.createElement("div");
         actions.style.cssText = "display:flex;gap:6px;align-items:center;";
         if (r.id !== editingActiveId) {
@@ -6819,7 +7102,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         }
         resetSourceView();
         refreshFilters();
-        render6();
+        render7();
         toast("已切换到仓库：" + (getSettings().repo || ""));
       } catch (err) {
         renderRepoSelector();
@@ -6967,7 +7250,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         writeDemo();
         $("#settings-dialog").close();
         refreshFilters();
-        render6();
+        render7();
         toast("设置已保存");
       } catch (error) {
         toast(errorMessage(error));
@@ -6986,7 +7269,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
     function previewCodeLineNumbers() {
       if (!settingsPreview) return;
       settingsPreview.codeLineNumbers = $("#settings-form").elements.codeLineNumbers.checked;
-      render6();
+      render7();
     }
     function closeSettings() {
       if (!settingsPreview) return;
@@ -6997,7 +7280,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       }
       appearanceBeforePreview = null;
       applyCodeSettings();
-      render6();
+      render7();
     }
     function renderAccount() {
       renderUpdate();
@@ -7063,7 +7346,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         }
         clearComments();
         refreshFilters();
-        render6();
+        render7();
         renderAccount();
         toast("账户与仓库权限已更新");
         return true;
@@ -7073,7 +7356,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         try {
           applyPayload(await call("bootstrap"));
           refreshFilters();
-          render6();
+          render7();
           renderAccount();
         } catch (_) {
         }
@@ -7286,7 +7569,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       if (options.renderMarkdown) options.renderMarkdown(host, text3);
       else host.textContent = text3;
     }
-    function render6() {
+    function render7() {
       root2.replaceChildren();
       const intro = element2("section", "alg-leaf-introduction"), heading = element2("div", "alg-section-heading");
       heading.append(element2("h3", "", "简介"));
@@ -7420,7 +7703,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
           current = saved;
           busy2 = false;
           close();
-          render6();
+          render7();
         } catch (cause) {
           busy2 = false;
           error.textContent = cause instanceof Error ? cause.message : "保存失败，请重试";
@@ -7433,7 +7716,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       dialog3.showModal();
       introduction.focus();
     }
-    render6();
+    render7();
     return root2;
   }
 
@@ -7546,7 +7829,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       hasNotes: state3.hasNotes
     };
   }
-  function render4(options) {
+  function render5(options) {
     if (!options || !options.host || !options.tree) throw new TypeError("NotebookAlgorithms.render requires host and tree.");
     if (active2) active2.destroy();
     const opts = options;
@@ -7637,7 +7920,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         else if (scope2 !== "personal" || opts.account) {
           state3.scope = scope2;
           state3.reading = null;
-          render4({ ...opts, scope: scope2 });
+          render5({ ...opts, scope: scope2 });
         }
       });
       control.setAttribute("aria-pressed", String(scope2 === state3.scope));
@@ -8330,7 +8613,7 @@ ${entry2.node.fullLabel}` : ""}`;
     active2 = controller;
     return controller;
   }
-  var AlgorithmBrowser = Object.freeze({ render: render4 });
+  var AlgorithmBrowser = Object.freeze({ render: render5 });
 
   // src/renderer/algorithms/roadmap.ts
   function roadmapIntroduction(node4) {
@@ -8444,7 +8727,7 @@ ${entry2.node.fullLabel}` : ""}`;
     }
     return simplified;
   }
-  function render5(options) {
+  function render6(options) {
     const { host, data } = options, uid = `arm-${++serial}`;
     const nodes = data.nodes.map((node4) => ({ ...node4, x: node4.px, y: node4.py, w: 164, h: 74, cx: node4.px + 82 }));
     const graphById = new Map(nodes.map((node4) => [node4.id, node4]));
@@ -8896,7 +9179,7 @@ ${entry2.node.fullLabel}` : ""}`;
       }
     };
   }
-  var LearningRoadmap = Object.freeze({ render: render5 });
+  var LearningRoadmap = Object.freeze({ render: render6 });
 
   // src/renderer/algorithms/roadmap-data.ts
   var roadmapData = {
@@ -10562,7 +10845,7 @@ ${entry2.node.fullLabel}` : ""}`;
         const error = el2("p", "", "arm-focus-error");
         error.hidden = true;
         error.setAttribute("role", "alert");
-        const cancel = button8("取消", "", render6), save = el2("button", "保存简介", "arm-button");
+        const cancel = button8("取消", "", render7), save = el2("button", "保存简介", "arm-button");
         save.type = "submit";
         const actions = el2("div", void 0, "arm-resource-actions");
         actions.append(cancel, save);
@@ -10582,7 +10865,7 @@ ${entry2.node.fullLabel}` : ""}`;
           try {
             await options.onSaveIntroduction(node4.id, input2.value);
             introduction = input2.value;
-            if (!destroyed) render6();
+            if (!destroyed) render7();
           } catch (cause) {
             error.textContent = cause instanceof Error ? cause.message : "简介保存失败，请重试";
             error.hidden = false;
@@ -10594,7 +10877,7 @@ ${entry2.node.fullLabel}` : ""}`;
       }));
       return section;
     }
-    function render6() {
+    function render7() {
       body.replaceChildren();
       title.textContent = selected2 ? selected2.label : `${node4.label} · 目录`;
       dialog3.setAttribute("aria-label", selected2 ? `${selected2.label}知识点` : `${node4.label}目录`);
@@ -10603,7 +10886,7 @@ ${entry2.node.fullLabel}` : ""}`;
       for (const value of ["public", "personal"]) {
         const control = button8(value === "public" ? "公开笔记" : "我的笔记", "arm-scope-button", () => {
           scope2 = value;
-          render6();
+          render7();
         });
         control.dataset.scope = value;
         control.setAttribute("aria-pressed", String(value === scope2));
@@ -10619,7 +10902,7 @@ ${entry2.node.fullLabel}` : ""}`;
           const action3 = button8(leaf2.label, "arm-leaf-link", () => {
             selected2 = leaf2;
             dialog3.scrollTop = 0;
-            render6();
+            render7();
           });
           action3.dataset.topicId = leaf2.id;
           links.append(action3);
@@ -10632,7 +10915,7 @@ ${entry2.node.fullLabel}` : ""}`;
       const leaf = selected2;
       body.append(button8("返回目录", "arm-back-directory", () => {
         selected2 = null;
-        render6();
+        render7();
       }));
       const originals = /* @__PURE__ */ new Map();
       const notes = options.notes.filter((note) => scope2 === "public" ? note.noteScope === "public" : note.noteScope === "personal" && options.account?.id != null && String(note.authorId) === String(options.account.id)).flatMap((note) => {
@@ -10670,7 +10953,7 @@ ${entry2.node.fullLabel}` : ""}`;
       reading.id = `topic-${leaf.id}`;
       body.append(reading);
     }
-    render6();
+    render7();
     host.append(dialog3);
     dialog3.showModal();
     return { destroy };
@@ -10723,7 +11006,7 @@ ${entry2.node.fullLabel}` : ""}`;
   // src/renderer/algorithms/workspace.ts
   function createAlgorithmWorkspace(options) {
     const global2 = window;
-    const { getAlgorithmNotes, setAlgorithmNotes, getAlgorithmTopics, setAlgorithmTopics, getAlgorithmOverrides, setAlgorithmOverrides, getAlgorithmTree, setAlgorithmTree, getAccount, getPermissions, getLocal, getBusy, getReadingDetail, accountId, repo, uuid, setBusy, persistLocal, call, render: render6, renderMarkdown, authorName: authorName2, date, tags, toast, errorMessage } = options;
+    const { getAlgorithmNotes, setAlgorithmNotes, getAlgorithmTopics, setAlgorithmTopics, getAlgorithmOverrides, setAlgorithmOverrides, getAlgorithmTree, setAlgorithmTree, getAccount, getPermissions, getLocal, getBusy, getReadingDetail, accountId, repo, uuid, setBusy, persistLocal, call, render: render7, renderMarkdown, authorName: authorName2, date, tags, toast, errorMessage } = options;
     const $ = (selector) => document.querySelector(selector);
     function element5(tag, className, text3) {
       const node4 = document.createElement(tag);
@@ -11144,7 +11427,7 @@ ${entry2.node.fullLabel}` : ""}`;
     function refreshTopics(topics, id, overrides = getAlgorithmOverrides()) {
       setDirectory(topics, overrides);
       algorithmPendingTopic = id;
-      render6();
+      render7();
     }
     topicForm.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -11285,7 +11568,7 @@ ${entry2.node.fullLabel}` : ""}`;
     function refreshNote(origin, note, saved) {
       const leaf = resolveAlgorithmLeaf(getAlgorithmTree(), note.nodeId);
       if (origin.view === "tree") algorithmPendingTopic = leaf?.id || getAlgorithmTree().id;
-      render6();
+      render7();
       if (origin.view === "tree" && saved) algorithmController?.openNote(saved, { fullscreen: origin.fullscreen });
       if (origin.view === "path" && algorithmMode === "path") {
         if (saved && leaf) openAlgorithmNoteDetail({ ...saved, nodeId: leaf.id }, { gateId: origin.gateId });
@@ -11323,7 +11606,7 @@ ${entry2.node.fullLabel}` : ""}`;
         setAlgorithmNotes([...getAlgorithmNotes().filter((item) => item.path !== result.path || item.sourceKey && item.sourceKey !== sourceKey), result]);
         noteDialog.close();
         if ("target" in editor2) refreshNote(editor2.origin, result, result);
-        else render6();
+        else render7();
         toast("算法笔记已保存");
       } catch (error) {
         showError3("#algorithm-note-error", error);
@@ -11643,7 +11926,7 @@ ${entry2.node.fullLabel}` : ""}`;
     function closeDetail() {
       const previous = selected2;
       selected2 = null;
-      render6();
+      render7();
       const target = Array.from(host.querySelectorAll(".trick-row")).find((row2) => row2.dataset.path === previous);
       target?.focus({ preventScroll: true });
       window.scrollTo({ top: listScroll });
@@ -11651,7 +11934,7 @@ ${entry2.node.fullLabel}` : ""}`;
     function open2(item) {
       listScroll = window.scrollY;
       selected2 = item.path;
-      render6();
+      render7();
       host.querySelector(".trick-back")?.focus({ preventScroll: true });
       host.scrollIntoView({ block: "start" });
     }
@@ -11696,7 +11979,7 @@ ${entry2.node.fullLabel}` : ""}`;
             }
             saving = false;
             close();
-            render6();
+            render7();
             options.toast("Trick 已删除");
           } catch (cause) {
             error.textContent = options.errorMessage(cause);
@@ -11969,7 +12252,7 @@ ${item.body}`);
             }
             saving = false;
             close(false);
-            render6();
+            render7();
             options.toast(item ? "Trick 已更新" : "Trick 已发布");
           } catch (cause) {
             error.textContent = options.errorMessage(cause);
@@ -12202,7 +12485,7 @@ ${item.body}`);
       filters.append(picker.group, controls);
       return filters;
     }
-    function render6() {
+    function render7() {
       const context = options.getContext(), identity2 = JSON.stringify([context.sourceKey, context.accountId]);
       if (scope2 !== identity2) {
         reset();
@@ -12246,7 +12529,7 @@ ${item.body}`);
         const button10 = action2(label2, `tricks-view-${mode}`, () => {
           if (mode === view) return;
           view = mode;
-          render6();
+          render7();
           host.querySelector(`.tricks-view-${mode}`)?.focus({ preventScroll: true });
         });
         button10.setAttribute("aria-pressed", String(mode === view));
@@ -12279,7 +12562,7 @@ ${item.body}`);
       host.append(list);
       renderRows();
     }
-    return { render: render6, reset, openEditor: () => edit(), isReading: () => selected2 !== null, closeDetail, focusSearch: () => search?.focus(), hasEditor: () => editor2?.open === true };
+    return { render: render7, reset, openEditor: () => edit(), isReading: () => selected2 !== null, closeDetail, focusSearch: () => search?.focus(), hasEditor: () => editor2?.open === true };
   }
 
   // src/renderer/favorites/workspace.ts
@@ -12308,18 +12591,18 @@ ${item.body}`);
     function back() {
       const previous = selected2;
       selected2 = null;
-      render6();
+      render7();
       Array.from(host.querySelectorAll(".favorite-open")).find((n) => n.dataset.key === previous)?.focus({ preventScroll: true });
       window.scrollTo({ top: scroll });
     }
     function open2(entry2) {
       scroll = window.scrollY;
       selected2 = entry2.key;
-      render6();
+      render7();
       host.querySelector(".favorite-back")?.focus({ preventScroll: true });
       host.scrollIntoView({ block: "start" });
     }
-    function render6() {
+    function render7() {
       const current = options.getContext();
       if (context !== current) {
         context = current;
@@ -12372,7 +12655,7 @@ ${item.body}`);
       for (const [key, label] of [["all", "全部"], ...Object.entries(labels)]) {
         const control = button9(`${label} ${counts.get(key) || 0}`, "favorite-type", () => {
           type = key;
-          render6();
+          render7();
         });
         control.dataset.type = key;
         control.setAttribute("aria-pressed", String(type === key));
@@ -12404,7 +12687,7 @@ ${item.body}`);
           read.dataset.key = e.key;
           read.append(el4("span", "favorite-kind", labels[e.type]), el4("span", "favorite-title", e.record.title || "未命名内容"), el4("span", "favorite-author", options.authorName(e.record.author)), el4("time", "favorite-updated", options.date(e.record.updatedAt)));
           const remove = button9("★", "favorite-remove", () => {
-            void options.toggle(e.record).then(render6).catch((error) => options.toast(options.errorMessage(error)));
+            void options.toggle(e.record).then(render7).catch((error) => options.toast(options.errorMessage(error)));
           });
           remove.title = "取消收藏";
           remove.setAttribute("aria-label", `取消收藏 ${e.record.title || "未命名内容"}`);
@@ -12419,7 +12702,7 @@ ${item.body}`);
       });
       rows();
     }
-    return { render: render6, reset, back, isReading: () => selected2 !== null, focusSearch: () => host.querySelector(".favorites-search")?.focus() };
+    return { render: render7, reset, back, isReading: () => selected2 !== null, focusSearch: () => host.querySelector(".favorites-search")?.focus() };
   }
 
   // src/renderer/favorites/model.ts
@@ -12743,7 +13026,7 @@ ${item.body}`);
       if (account) accountButton.removeAttribute("aria-label");
       else accountButton.setAttribute("aria-label", accountButton.title);
     }
-    const filters = createFilters({ getRecords: records, getView: () => s.view, getScope: () => s.libraryScope, getTagCatalog: () => s.tagCatalog, getDailyTagCatalog: window.notebook?.getDailyTagCatalog ? () => window.notebook.getDailyTagCatalog() : void 0, getBusy: () => s.busy, favorite, mastery, isLocal, isOwnSolution, recordAuthorName: (record2) => recordAuthorName(record2, s.account), render: render6 });
+    const filters = createFilters({ getRecords: records, getView: () => s.view, getScope: () => s.libraryScope, getTagCatalog: () => s.tagCatalog, getDailyTagCatalog: window.notebook?.getDailyTagCatalog ? () => window.notebook.getDailyTagCatalog() : void 0, getBusy: () => s.busy, favorite, mastery, isLocal, isOwnSolution, recordAuthorName: (record2) => recordAuthorName(record2, s.account), render: render7 });
     const { facets, facetNames, platformNames, luoguLevels: luoguLevels4, luoguTones, facetValue, fillFacetOptions, refreshFilters, tagGroups, fillTagOptions, openTagPicker, closeTagPicker, renderEditorTags, ranges, updateFacetCounts, setDifficultyPlatform, clearDifficulty, filteredRecords, clearFilters, colorRatingInput, colorLuoguSelection } = filters;
     async function openTagDialog() {
       const select = $("#request-tag-category");
@@ -12800,7 +13083,7 @@ ${item.body}`);
       s.local = value;
     }, getAccount: () => s.account, getPermissions: () => s.permissions, getView: () => s.view, getLibraryScope: () => s.libraryScope, getSelected: () => s.selected, setSelected: (value) => {
       s.selected = value;
-    }, getComments: () => s.comments, getBusy: () => s.busy, setBusy, getLoading: () => s.loading, getError: () => s.error, getRecords: records, key, isLocal, visibleLocal, canEditRemote, sameRepo, platformCode, authorName: authorName2, date, quotaBlocked, renderMarkdown, persistLocal, call, render: render6, clearFilters, openSubmit: (record2) => editor2.openSubmit(record2), openLocalSolution: (record2) => editor2.openLocalSolution(record2), deleteRecord: (record2) => editor2.deleteRecord(record2), deleteDiscussion: (record2) => editor2.deleteDiscussion(record2), openExternal, toast, errorMessage });
+    }, getComments: () => s.comments, getBusy: () => s.busy, setBusy, getLoading: () => s.loading, getError: () => s.error, getRecords: records, key, isLocal, visibleLocal, canEditRemote, sameRepo, platformCode, authorName: authorName2, date, quotaBlocked, renderMarkdown, persistLocal, call, render: render7, clearFilters, openSubmit: (record2) => editor2.openSubmit(record2), openLocalSolution: (record2) => editor2.openLocalSolution(record2), deleteRecord: (record2) => editor2.deleteRecord(record2), deleteDiscussion: (record2) => editor2.deleteDiscussion(record2), openExternal, toast, errorMessage });
     const { openDetail, closeDetail, renderDetail, loadComments, changeLocal } = reader;
     function navigate(view) {
       if (!views[view]) return;
@@ -12860,7 +13143,7 @@ ${item.body}`);
         });
       }
     }
-    function render6() {
+    function render7() {
       updateStateFacet();
       document.body.dataset.view = s.view;
       const [title, description, eyebrow] = views[s.view];
@@ -12943,7 +13226,7 @@ ${item.body}`);
       s.algorithmOverrides = value;
     }, getAlgorithmTree: () => s.algorithmTree, setAlgorithmTree: (value) => {
       s.algorithmTree = value;
-    }, getAccount: () => s.account, getPermissions: () => s.permissions, getLocal: () => s.local, getBusy: () => s.busy, getReadingDetail: () => ReadingDetail, accountId, repo, repoSource, uuid, setBusy, persistLocal, call, openExternal, render: render6, renderMarkdown, authorName: authorName2, date, tags, toast, errorMessage });
+    }, getAccount: () => s.account, getPermissions: () => s.permissions, getLocal: () => s.local, getBusy: () => s.busy, getReadingDetail: () => ReadingDetail, accountId, repo, repoSource, uuid, setBusy, persistLocal, call, openExternal, render: render7, renderMarkdown, authorName: authorName2, date, tags, toast, errorMessage });
     const { renderAlgorithmNotes } = algorithms;
     const favoriteHost = element5("section", "favorites-workspace");
     favoriteHost.id = "favorites-panel";
@@ -13014,12 +13297,15 @@ ${item.body}`);
       const source = String(body || "还没有题解内容。可以从记录错因开始。");
       if (window.marked && window.DOMPurify) {
         try {
-          const parse2 = typeof window.marked.parse === "function" ? window.marked.parse.bind(window.marked) : window.marked;
-          const html = MarkdownMath ? MarkdownMath.parse(source, window.marked) : parse2(source);
+          const parse3 = typeof window.marked.parse === "function" ? window.marked.parse.bind(window.marked) : window.marked;
+          const html = MarkdownMath ? MarkdownMath.parse(source, window.marked) : parse3(source);
           if (MarkdownColor) container.replaceChildren(MarkdownColor.sanitize(html, window.DOMPurify, container.ownerDocument));
           else container.innerHTML = window.DOMPurify.sanitize(html, { FORBID_TAGS: ["style", "iframe", "form", "input", "button"], FORBID_ATTR: ["style", "color"] });
+          styleMarkdownAlerts(container);
+          const fragments = markdownFragments(container);
           if (withOutline) addMarkdownOutline(container);
           MarkdownMath?.render(container, window.katex);
+          renderMarkdownMermaid(container);
           $$("pre code", container).forEach((code) => {
             if (code.parentElement && (settingsUI.settingsPreview || s.settings).codeLineNumbers) code.parentElement.classList.add("line-numbers");
             highlightCodeBlock(code);
@@ -13036,8 +13322,12 @@ ${item.body}`);
               } catch (_) {
                 return;
               }
-              const target = Array.from(container.querySelectorAll("[id],a[name]")).find((node4) => node4.id === id || node4.getAttribute("name") === id);
-              (target || (href === "#" ? container : null))?.scrollIntoView({ block: "start" });
+              const target = fragments.get(id) ?? (href === "#" ? container : void 0);
+              target?.scrollIntoView({ block: "start" });
+              if (target && target !== container) {
+                if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+                target.focus({ preventScroll: true });
+              }
               return;
             }
             openExternal(href);
@@ -13101,7 +13391,7 @@ ${item.body}`);
       s.issues = value;
     }, getComments: () => s.comments, getSelected: () => s.selected, setSelected: (value) => {
       s.selected = value;
-    }, getBusy: () => s.busy, setBusy, getAccount: () => s.account, getPermissions: () => s.permissions, accountId, repo, key, uuid, isLocal, visibleLocal, canEditRemote, sameRepo, records, platformCode, colorRatingInput, renderEditorTags, cancelDraftSave: () => clearTimeout(draftTimer), persistLocal, call, refreshFilters, navigate, render: render6, openDetail, toast, errorMessage });
+    }, getBusy: () => s.busy, setBusy, getAccount: () => s.account, getPermissions: () => s.permissions, accountId, repo, key, uuid, isLocal, visibleLocal, canEditRemote, sameRepo, records, platformCode, colorRatingInput, renderEditorTags, cancelDraftSave: () => clearTimeout(draftTimer), persistLocal, call, refreshFilters, navigate, render: render7, openDetail, toast, errorMessage });
     const { formDraft, fillForm, renderEditorDifficulty, setEditorPlatform, draftKey: draftKey2, editorError, openLocalSolution, openSubmit, saveDraft, saveRecord, deleteDiscussion, deleteRecord } = editor2;
     async function sync() {
       if (s.busy || $("#submit-dialog").open || tricks.hasEditor() || algorithms.hasEditor()) {
@@ -13138,7 +13428,7 @@ ${item.body}`);
                 s.lastSync = (/* @__PURE__ */ new Date()).toISOString();
                 s.comments.clear();
                 refreshFilters();
-                render6();
+                render7();
                 toast(`已从 ${currentRepo} 同步 ${s.records.length} 道题解`);
                 return;
               }
@@ -13158,7 +13448,7 @@ ${item.body}`);
         applyPayload(await call("sync"));
         s.comments.clear();
         refreshFilters();
-        render6();
+        render7();
         toast("学习空间已同步");
       } catch (error) {
         const message = errorMessage(error);
@@ -13168,7 +13458,7 @@ ${item.body}`);
         }
         s.error = message;
         refreshFilters();
-        render6();
+        render7();
         toast(`同步失败：${message}`);
       } finally {
         setBusy(false);
@@ -13249,7 +13539,7 @@ ${item.body}`);
       input2.addEventListener("change", () => {
         stateSelect.value = input2.value;
         stateFacet.open = false;
-        render6();
+        render7();
       });
       append(label, input2, element5("span", "", option2.textContent));
       stateOptions.append(label);
@@ -13270,8 +13560,8 @@ ${item.body}`);
       reader.resetDetail();
       clearFilters();
     });
-    $("#search-input").addEventListener("input", render6);
-    $("#state-filter").addEventListener("change", render6);
+    $("#search-input").addEventListener("input", render7);
+    $("#state-filter").addEventListener("change", render7);
     $("#clear-filters").addEventListener("click", clearFilters);
     for (const id of ["luogu-min", "luogu-max"]) {
       const select = $("#" + id);
@@ -13293,22 +13583,22 @@ ${item.body}`);
       facets.native.clear();
       setDifficultyPlatform(event.target.value);
       updateFacetCounts();
-      render6();
+      render7();
     });
     ["rating-min", "rating-max", "luogu-min", "luogu-max"].forEach((id) => $("#" + id).addEventListener("input", () => {
       updateFacetCounts();
-      render6();
+      render7();
     }));
     $$("[data-rating]").forEach((node4) => node4.addEventListener("click", () => {
       const [min, max] = node4.dataset.rating.split(",");
       $("#rating-min").value = min;
       $("#rating-max").value = max;
       updateFacetCounts();
-      render6();
+      render7();
     }));
     $("#clear-difficulty").addEventListener("click", () => {
       clearDifficulty();
-      render6();
+      render7();
     });
     document.addEventListener("click", (event) => {
       $$(".facet details[open],details.facet[open]").forEach((node4) => {
@@ -13383,7 +13673,7 @@ ${item.body}`);
       s.selected = null;
       reader.resetDetail();
       tricks.reset();
-    }, clearComments: () => s.comments.clear(), refreshFilters, render: render6, renderUpdate: () => updates.renderUpdate(), updateStatus, sync, writeDemo, toast, errorMessage });
+    }, clearComments: () => s.comments.clear(), refreshFilters, render: render7, renderUpdate: () => updates.renderUpdate(), updateStatus, sync, writeDemo, toast, errorMessage });
     const { readTheme, readPalette, applyTheme, applyPalette, applyAppearance, applyCodeSettings, renderRepoSelector, renderSettingsRepoList, renderAccount, startLoginFromBanner, accountAction, cancelLogin } = settingsUI;
     $("#sidebar-toggle").addEventListener("click", (event) => {
       const wasPinned = sidebarPinned;
@@ -13527,7 +13817,7 @@ ${item.body}`);
       applyTheme(initialTheme);
       applyPalette(initialPalette);
       applySidebar(readSidebar());
-      render6();
+      render7();
       if (demo) {
         s.settings = cached?.settings || { theme: initialTheme, palette: initialPalette };
         if (!Array.isArray(s.settings.repositories) || !s.settings.repositories.length) {
@@ -13556,7 +13846,7 @@ ${item.body}`);
       }
       s.loading = false;
       refreshFilters();
-      render6();
+      render7();
       renderRepoSelector();
       void refreshContests(false);
       if (!demo && !s.catalogFromPayload && typeof bridge3?.getTagCatalog === "function") {

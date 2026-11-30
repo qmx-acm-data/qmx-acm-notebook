@@ -91,11 +91,13 @@ test('preview serves UI and production browser dependencies without CORS exposur
   const root = await request('/');
   assert.equal(root.status, 302);
   assert.equal(root.headers.location, '/ui/');
-  for (const target of ['/ui', '/ui/', '/ui/app.js', '/ui/reading-detail.js',
+  for (const target of ['/ui', '/ui/', '/ui/app.js', '/ui/reading-detail.js', '/ui/mermaid-frame.html',
     '/node_modules/marked/lib/marked.umd.js', '/node_modules/dompurify/dist/purify.min.js',
     '/node_modules/katex/dist/katex.min.css', '/node_modules/katex/dist/katex.min.js',
     '/node_modules/katex/dist/fonts/KaTeX_Main-Regular.woff2',
-    ...['core', 'clike', 'c', 'cpp', 'python', 'java', 'go', 'rust'].map(name => `/node_modules/prismjs/components/prism-${name}.js`),
+    ...['core', 'markup', 'css', 'clike', 'c', 'cpp', 'python', 'java', 'go', 'rust',
+      'javascript', 'typescript', 'bash', 'json', 'yaml', 'markdown', 'sql']
+      .map(name => `/node_modules/prismjs/components/prism-${name}.js`),
     '/node_modules/prismjs/plugins/line-numbers/prism-line-numbers.js']) {
     const response = await request(target);
     assert.equal(response.status, 200, target);
@@ -111,7 +113,7 @@ test('repository files and unrelated dependencies are unavailable', async t => {
   for (const target of ['/.git/config', '/.git/HEAD', '/package.json', '/server.js', '/electron/main.cjs',
     '/tests/server.test.cjs', '/node_modules/yaml/package.json', '/node_modules/marked/package.json',
     '/node_modules/dompurify/dist/purify.cjs.js', '/node_modules/katex/dist/contrib/auto-render.min.js',
-    '/node_modules/prismjs/components/prism-bash.js', '/ui/.secret', '/ui/missing.js']) {
+    '/node_modules/prismjs/components/prism-php.js', '/ui/.secret', '/ui/missing.js']) {
     assert.ok([403, 404].includes((await request(target)).status), target);
   }
 });

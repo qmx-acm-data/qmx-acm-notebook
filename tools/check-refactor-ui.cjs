@@ -37,6 +37,8 @@ const suites = [
   'learning-roadmap-ui-smoke.cjs',
   'algorithm-reading-ui-smoke.cjs',
   'markdown-format-ui-smoke.cjs',
+  'markdown-mermaid-ui-smoke.cjs',
+  'markdown-extras-ui-smoke.cjs',
   'markdown-color-ui-smoke.cjs',
   'platform-ui-smoke.cjs',
   'contests-ui-smoke.cjs',

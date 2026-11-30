@@ -208,6 +208,12 @@ body:is(.sidebar-open,.sidebar-pinned) .sidebar-rail .rail-nav-item,body:is(.sid
 
 /* Reading layout: scroll wide content locally instead of widening the page. */
 .markdown-body{min-width:0;max-width:100%;tab-size:4}
+.markdown-mermaid-renderer{position:fixed;inset:auto auto 100% 100%;width:900px;height:600px;border:0;pointer-events:none}
+.markdown-mermaid{margin:1em 0;max-width:100%;min-width:0}
+.markdown-mermaid-preview{padding:12px;background:#f8f9fb;border:1px solid var(--line);border-radius:7px;overflow-x:auto}
+.markdown-mermaid-preview .markdown-mermaid-image{display:block;max-width:max(100%,520px);height:auto;margin:0 auto}
+.markdown-mermaid summary,.markdown-mermaid-error{color:var(--muted);font-size:.86em}
+.markdown-mermaid summary{cursor:pointer;margin-top:.4em}
 .markdown-outline{margin:0 0 1em;padding:7px 12px;border:1px solid var(--line);border-radius:7px;background:var(--surface-soft);font-size:.88em;line-height:1.5}
 .markdown-outline summary{cursor:pointer;color:var(--text);font-weight:650}
 .markdown-outline nav{display:block;max-height:14em;overflow:auto;overscroll-behavior:contain}
@@ -240,6 +246,21 @@ body:is(.sidebar-open,.sidebar-pinned) .sidebar-rail .rail-nav-item,body:is(.sid
 .markdown-body th,.markdown-body td{min-width:3em;vertical-align:top}
 .markdown-body hr{border:0;border-top:1px solid var(--line);margin:1.5em 0}
 .markdown-task-marker{font-size:1.1em;color:var(--accent);margin-right:.2em}
+.markdown-body img:not(.markdown-mermaid-image){max-width:100%;height:auto}
+.markdown-body mark{background:color-mix(in srgb,#edbf49 45%,var(--surface));color:var(--text);border-radius:2px;padding:0 .12em}
+.markdown-body blockquote.markdown-alert{--markdown-alert-accent:var(--tone-blue,var(--accent));border-inline-start:3px solid var(--markdown-alert-accent);margin:1em 0;padding:.6em .9em;background:var(--surface-soft);color:var(--text)}
+.markdown-body blockquote.markdown-alert-tip{--markdown-alert-accent:var(--tone-green,var(--accent))}
+.markdown-body blockquote.markdown-alert-important{--markdown-alert-accent:var(--tone-purple,var(--accent))}
+.markdown-body blockquote.markdown-alert-warning{--markdown-alert-accent:var(--tone-orange,var(--accent))}
+.markdown-body blockquote.markdown-alert-caution{--markdown-alert-accent:var(--tone-red,var(--accent))}
+.markdown-body .markdown-alert-label{font-weight:750;margin:0 0 .3em}
+.markdown-body .markdown-alert>:last-child{margin-bottom:0}
+.markdown-body details:not(.markdown-outline){margin:.75em 0}
+.markdown-body details>summary{cursor:pointer}
+.markdown-footnotes{margin-top:1.6em;padding-top:.75em;border-top:1px solid var(--line);font-size:.9em}
+.markdown-footnotes-title{font-weight:700;margin:0}
+.markdown-footnote-ref,.markdown-footnote-backref{padding:0 .15em}
+.markdown-body [tabindex="-1"]{scroll-margin-top:1.25rem}
 .markdown-body .notebook-math-source{max-width:100%}
 .markdown-body div.notebook-math-source{margin:.8em 0;overflow-x:auto;overflow-y:hidden;padding:.25em 0}
 .markdown-body .katex-display{max-width:100%;overflow-x:auto;overflow-y:hidden;margin:.5em 0;padding:.15em 0}

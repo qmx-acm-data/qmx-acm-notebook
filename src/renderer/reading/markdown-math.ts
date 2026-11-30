@@ -1,4 +1,6 @@
 import { MarkdownTable as table } from './markdown-table.js';
+import { markdownHighlight } from './markdown-highlight.js';
+import { MarkdownFootnotes } from './markdown-footnotes.js';
 
 type Formula = import('../../../types/markdown-math').MarkdownMathFormula;
 type Token = import('../../../types/markdown-math').MarkdownMathToken;
@@ -115,18 +117,25 @@ function parse(source: string, marked: Marked): string {
   let parser = parsers.get(marked);
   if (!parser) {
     parser = new marked.Marked({ gfm: true, breaks: false,
-      renderer: { checkbox(token) { return `<span class="markdown-task-marker" role="img" aria-label="${token.checked ? '已完成' : '未完成'}">${token.checked ? '☑' : '☐'}</span> `; } },
+      renderer: {
+        checkbox(token) { return `<span class="markdown-task-marker" role="img" aria-label="${token.checked ? '已完成' : '未完成'}">${token.checked ? '☑' : '☐'}</span> `; },
+        code(token) {
+          if (token.lang?.trim().toLowerCase() !== 'math') return false;
+          return renderToken({ type: 'notebookMathBlock', raw: token.text, text: token.text, display: true });
+        },
+      },
       tokenizer: {
       table(source) { return table?.tokenize(source, this, formula) || false; }
     }, extensions: [
-      { name: 'notebookMathBlock', level: 'block', start(source) { const match = /(?:^|\n) {0,3}(?:\$\$|\\\[|\\begin\{)/.exec(source); return match?.index; }, tokenizer(source) { return mathToken(source, true); }, renderer: renderToken },
-      { name: 'notebookMathInline', level: 'inline', start: mathStart, tokenizer(source) { return mathToken(source, false); }, renderer: renderToken }
+      ...MarkdownFootnotes.extensions, markdownHighlight,
+      { name: 'notebookMathBlock', level: 'block', start(source) { const match = /(?:^|\n) {0,3}(?:\$\$|\\\[|\\begin\{)/.exec(source); return match?.index; }, tokenizer(source: string) { return mathToken(source, true); }, renderer: renderToken },
+      { name: 'notebookMathInline', level: 'inline', start: mathStart, tokenizer(source: string) { return mathToken(source, false); }, renderer: renderToken }
     ] });
     parsers.set(marked, parser);
   }
   const previousBudget = scanBudget;
   scanBudget = 100000 + source.length * 30;
-  try { return parser.parse(source); }
+  try { return MarkdownFootnotes.parse(() => parser.parse(source)); }
   finally { scanBudget = previousBudget; }
 }
 function render(container: Container, katex?: Katex | null): void {

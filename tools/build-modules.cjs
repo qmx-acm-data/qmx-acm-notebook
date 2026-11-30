@@ -213,7 +213,7 @@ function compileBundle(options = {}) {
 }
 function compile(options = {}) {
   return new Map([
-    ...compileGroup('tsconfig.modules.json', [], options),
+    ...compileGroup('tsconfig.modules.json', [['src/renderer/reading/mermaid-frame.ts', 'ui/mermaid-frame.js']], options),
     ...targets.flatMap(([source, target, exportName, globalName, commonjs]) => [...require('./browser-bundle.cjs').bundle({ root, source, target, exportName, globalName, commonjs, ...options, header: `// Generated from ${source}; run pnpm modules:build.\n` })]),
     ...compileGroup('tsconfig.node.json', nodeTargets, options),
     ...compileBundle(options)
@@ -229,7 +229,7 @@ function main(check = process.argv.includes('--check'), options = {}) {
       if (!fs.existsSync(filename) || fs.readFileSync(filename, 'utf8').replace(/\r\n/g, '\n') !== releaseText) throw new Error(`Generated ${target} differs; run pnpm modules:build`);
     } else fs.writeFileSync(filename, releaseText);
   }
-  if (check) console.log(`PASS ${targets.length + nodeTargets.length + 1} migrated modules match strict TypeScript source`);
+  if (check) console.log(`PASS ${targets.length + nodeTargets.length + 2} migrated modules match strict TypeScript source`);
   return outputs;
 }
 if (require.main === module) { try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; } }

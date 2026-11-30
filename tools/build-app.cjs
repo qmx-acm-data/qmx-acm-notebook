@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const { createHash } = require('node:crypto');
 const { main: buildReader } = require('./build-reading-detail.cjs');
 const { main: buildPreload } = require('./build-preload.cjs');
 const root = path.resolve(__dirname, '..');
@@ -72,6 +73,21 @@ function main({ sourceMaps = process.env.QMX_SOURCE_MAPS === '1', outputRoot } =
     name: pkg.name, version: pkg.version, main: pkg.main, dependencies: pkg.dependencies
   }, null, 2) + '\n');
   for (const name of Object.keys(pkg.dependencies)) stageDependency(name, root, path.join(output, 'node_modules', name));
+  // Sandboxed local frames have an opaque origin and cannot load sibling file URLs.
+  // Embed exactly the two trusted scripts and allow them by hash instead.
+  const framePath = path.join(output, 'ui/mermaid-frame.html');
+  const scripts = ['node_modules/mermaid/dist/mermaid.min.js', 'ui/mermaid-frame.js'].map(file => {
+    const text = fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n?/g, '\n');
+    if (/<\/script/i.test(text)) throw new Error(`Unexpected HTML script terminator in ${file}`);
+    return text;
+  });
+  const hashes = scripts.map(text => `'sha256-${createHash('sha256').update(text).digest('base64')}'`).join(' ');
+  const csp = `default-src 'none'; script-src ${hashes}; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'`;
+  const frame = fs.readFileSync(framePath, 'utf8')
+    .replace('<!-- Mermaid renderer policy is embedded here by build-app. -->', `<meta http-equiv="Content-Security-Policy" content="${csp}">`)
+    .replace('<!-- Mermaid renderer scripts are embedded here by build-app. -->', () => scripts.map(text => `<script>${text}</script>`).join('\n'));
+  fs.writeFileSync(framePath, frame);
+  fs.copyFileSync(path.join(root, 'node_modules/mermaid/LICENSE'), path.join(output, 'ui/mermaid-LICENSE.txt'));
   console.log(`Built application: ${output}`);
   return output;
 }
