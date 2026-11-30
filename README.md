@@ -2,9 +2,9 @@
 
 面向 ACM 集训队的 Windows、Linux 与 macOS 本地错题与算法资料客户端，无需自建服务器、数据库或域名。默认资料来源：[qmx-acm-data/2026](https://github.com/qmx-acm-data/2026)。
 
-**[Windows x64 安装包 v1.6.2](https://github.com/qmx-acm-data/qmx-acm-notebook/releases/download/v1.6.2/QMX-Notebook-Setup-1.6.2.exe)** · [所有版本](https://github.com/qmx-acm-data/qmx-acm-notebook/releases) · [v1.6.2 更新说明](docs/releases/v1.6.2.md)
+**[Windows x64 安装包 v1.6.3](https://github.com/qmx-acm-data/qmx-acm-notebook/releases/download/v1.6.3/QMX-Notebook-Setup-1.6.3.exe)** · [所有版本](https://github.com/qmx-acm-data/qmx-acm-notebook/releases) · [v1.6.3 更新说明](docs/releases/v1.6.3.md)
 
-v1.6.2 为管理员增加内置算法叶子和仓库自建节点的编辑与删除，补齐算法笔记编辑、换节点和删除功能。Markdown 阅读页支持带空格的行内公式，并提供可折叠标题目录。
+v1.6.3 支持 Markdown 离线 Mermaid 图表，补齐脚注、GitHub 提示框、标题锚点、文字高亮和 `math` 代码块，扩展常用语言的代码高亮。
 
 下载后运行安装程序。首次配置、登录、数据备份与已知限制见 [使用指南](docs/USAGE.md)。客户端 OAuth 的真实设备授权、组织访问和在线写入仍需按实际账号验收，本地测试不代替这些验证。
 
