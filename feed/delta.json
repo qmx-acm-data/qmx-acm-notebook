@@ -1,22 +1,22 @@
 {
   "schema": 1,
-  "version": "1.6.4",
+  "version": "1.6.5",
   "runtimeVersion": "40.10.6",
   "target": {
-    "size": 41254219,
-    "sha256": "9d32c7970ec4115f0ea925669ecf475be79abac2f7b2ee28f8196e455b5db265"
+    "size": 41286680,
+    "sha256": "99ebc8bea1499f38d0450f5446c873c948a18067073241d100b8c9339d69d8d8"
   },
   "patches": [
     {
-      "fromVersion": "1.6.3",
-      "fromSize": 41258982,
-      "fromSha256": "4651f9332b36042cfe39df5677f6758ca28de25b6aad584cc40e85984b812ba0",
-      "path": "resources/deltas/4651f9332b36042cfe39df5677f6758ca28de25b6aad584cc40e85984b812ba0.qmxdelta",
-      "size": 195913,
-      "sha256": "48e8ee53be71e0f915f40457521488d35b2351fe375a1257dd2caa0f7048b25d",
+      "fromVersion": "1.6.4",
+      "fromSize": 41254219,
+      "fromSha256": "9d32c7970ec4115f0ea925669ecf475be79abac2f7b2ee28f8196e455b5db265",
+      "path": "resources/deltas/9d32c7970ec4115f0ea925669ecf475be79abac2f7b2ee28f8196e455b5db265.qmxdelta",
+      "size": 323748,
+      "sha256": "2f51c1c9ec325ae24328de84a5e71a98b50e3bf5f2b44eb2e62cfc17b157e0ec",
       "algorithm": "qmx-cdc-brotli-v1"
     }
   ],
-  "publishedAt": "2026-11-30T12:32:31.017Z",
-  "signature": "cqLBJrY87R8dayahZgbAOCgGl8Ar+rWdCzr2LoeVyehK+Jn4UfHLVJg1DPspDEA/WDIgfUIW7Zl9vUIE2nAFAA=="
+  "publishedAt": "2026-12-03T07:56:52.566Z",
+  "signature": "K2pw/c/mZxtZQ/9BoEFkGjIenb7S+RfphBlqYVykUetjEm6zDhVVha5kpes5T49Fh6lySjUR/qMhkpylbYtcDA=="
 }
