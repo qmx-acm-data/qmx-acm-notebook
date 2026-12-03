@@ -2,9 +2,9 @@
 
 面向 ACM 集训队的 Windows、Linux 与 macOS 本地错题与算法资料客户端，无需自建服务器、数据库或域名。默认资料来源：[qmx-acm-data/2026](https://github.com/qmx-acm-data/2026)。
 
-**[Windows x64 安装包 v1.6.4](https://github.com/qmx-acm-data/qmx-acm-notebook/releases/download/v1.6.4/QMX-Notebook-Setup-1.6.4.exe)** · [所有版本](https://github.com/qmx-acm-data/qmx-acm-notebook/releases) · [v1.6.4 更新说明](docs/releases/v1.6.4.md)
+**[Windows x64 安装包 v1.6.5](https://github.com/qmx-acm-data/qmx-acm-notebook/releases/download/v1.6.5/QMX-Notebook-Setup-1.6.5.exe)** · [所有版本](https://github.com/qmx-acm-data/qmx-acm-notebook/releases) · [v1.6.5 更新说明](docs/releases/v1.6.5.md)
 
-v1.6.4 为题解、算法笔记和 Trick 阅读页新增 Markdown 导出，可保留原始公式、代码块和 Mermaid 源码。算法知识树取消了节点悬停及聚焦浮窗。
+v1.6.5 在 Trick 正文末尾新增公开与本地练习题单，沿用公共题库的七列布局。Mermaid 图框采用透明背景，节点、文字和连线随应用切换深浅色。
 
 下载后运行安装程序。首次配置、登录、数据备份与已知限制见 [使用指南](docs/USAGE.md)。客户端 OAuth 的真实设备授权、组织访问和在线写入仍需按实际账号验收，本地测试不代替这些验证。
 
