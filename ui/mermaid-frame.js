@@ -1,15 +1,18 @@
 // Generated from src/renderer/reading/mermaid-frame.ts; run pnpm modules:build.
 "use strict";
 const diagramEngine = window.mermaid;
-diagramEngine?.initialize({ startOnLoad: false, securityLevel: 'strict', htmlLabels: false, theme: 'neutral', look: 'classic', layout: 'dagre',
-    maxTextSize: 20000, maxEdges: 200, suppressErrorRendering: true });
-window.addEventListener('message', async (event) => {
+let renderQueue = Promise.resolve();
+window.addEventListener('message', event => {
     if (event.source !== window.parent || window.parent === window)
         return;
     const data = event.data;
-    if (typeof data?.id !== 'number' || typeof data.source !== 'string')
+    if (typeof data?.id !== 'number' || typeof data.source !== 'string' || (data.theme !== 'light' && data.theme !== 'dark'))
         return;
-    const { id, source } = data;
+    const { id, source, theme } = data;
+    // Initialization changes Mermaid's global config. Keep it and rendering in the same queue.
+    renderQueue = renderQueue.then(() => renderDiagram(id, source, theme));
+});
+async function renderDiagram(id, source, theme) {
     const reply = (result) => window.parent.postMessage({ id, result }, '*');
     // Keep document-wide configuration under app control. Ordinary Mermaid comments remain valid.
     if (!diagramEngine || !source.trim() || source.length > 20000 || /^\s*---\s*(?:\r?\n|$)/.test(source) || /%%\s*\{/.test(source)) {
@@ -17,6 +20,8 @@ window.addEventListener('message', async (event) => {
         return;
     }
     try {
+        diagramEngine.initialize({ startOnLoad: false, securityLevel: 'strict', htmlLabels: false, theme: theme === 'dark' ? 'dark' : 'neutral',
+            look: 'classic', layout: 'dagre', maxTextSize: 20000, maxEdges: 200, suppressErrorRendering: true });
         const { svg } = await diagramEngine.render(`qmx-diagram-${id}`, source);
         const parsed = new DOMParser().parseFromString(svg, 'image/svg+xml');
         const image = parsed.documentElement;
@@ -33,4 +38,4 @@ window.addEventListener('message', async (event) => {
     catch {
         reply(null);
     }
-});
+}

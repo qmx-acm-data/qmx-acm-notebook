@@ -1,4 +1,5 @@
-import { isTrickTier, trickTierGuide, trickTiers, type Trick, type SaveTrickInput, type DeleteTrickInput, type TrickRecommendation, type TrickTier } from '../../shared/models/trick.js';
+import { isTrickTier, trickTierGuide, trickTiers, type Trick, type SaveTrickInput, type DeleteTrickInput, type SaveTrickProblemListInput, type TrickProblem, type TrickRecommendation, type TrickTier } from '../../shared/models/trick.js';
+import { renderTrickProblemList } from './problem-list.js';
 import { tagColorClass } from '../lib/tag-color.js';
 
 export interface TrickContext {
@@ -26,6 +27,10 @@ export interface TrickWorkspaceOptions {
   setBusy: (busy: boolean) => void;
   save: (input: SaveTrickInput) => Promise<Trick>;
   remove: (input: DeleteTrickInput) => Promise<unknown>;
+  getLocalProblems(item: Trick): TrickProblem[];
+  saveLocalProblems(item: Trick, problems: TrickProblem[]): Promise<void>;
+  savePublicProblems?: (input: SaveTrickProblemListInput) => Promise<Trick>;
+  renderProblem(problem: TrickProblem, scope: 'public' | 'local'): HTMLElement;
   renderMarkdown: (host: HTMLElement, source: string, withOutline?: boolean) => void;
   exportMarkdownButton?: import('../reading/markdown-export.js').MarkdownExportButton;
   toast: (message: string) => void;
@@ -192,6 +197,7 @@ export function createTrickWorkspace(options: TrickWorkspaceOptions) {
   let view: 'latest' | 'ranking' = 'latest', learnedQuery = '', readyOnly = false, showTierGuide = false;
   const learned = new Set<string>();
   let editor: HTMLDialogElement | null = null;
+  let problemScope: 'public' | 'local' = 'public';
   let list: HTMLElement | null = null;
   let search: HTMLInputElement | null = null;
   function getCatalog(): AlgorithmCatalog { return algorithmCatalog(options.getAlgorithms?.() || []); }
@@ -208,7 +214,7 @@ export function createTrickWorkspace(options: TrickWorkspaceOptions) {
     const row = el('span', 'trick-author'); row.append(el('span', 'trick-avatar', authorName(item).slice(0, 1)), el('span', '', authorName(item))); return row;
   }
   function reset(): void {
-    scope = ''; query = ''; selected = null; listScroll = 0;
+    scope = ''; query = ''; selected = null; listScroll = 0; problemScope = 'public';
     view = 'latest'; learnedQuery = ''; readyOnly = false; showTierGuide = false; learned.clear();
   }
   function closeDetail(): void {
@@ -217,7 +223,7 @@ export function createTrickWorkspace(options: TrickWorkspaceOptions) {
     target?.focus({ preventScroll: true }); window.scrollTo({ top: listScroll });
   }
   function open(item: Trick): void {
-    listScroll = window.scrollY; selected = item.path; render();
+    listScroll = window.scrollY; selected = item.path; problemScope = 'public'; render();
     host.querySelector<HTMLButtonElement>('.trick-back')?.focus({ preventScroll: true });
     host.scrollIntoView({ block: 'start' });
   }
@@ -547,7 +553,31 @@ export function createTrickWorkspace(options: TrickWorkspaceOptions) {
       if (controls.childElementCount) top.append(controls);
       const intro = el('p', 'trick-reader-intro', item.introduction), body = el('div', 'markdown-body trick-content');
       options.renderMarkdown(body, item.body, true);
-      reader.append(top, el('h2', 'trick-reader-title', item.title), author(item), intro, renderRecommendation(item.recommendation, item), body); host.append(reader); return;
+      let problemListSha = item.problemList?.sha ?? null;
+      const problemContext = context;
+      const problems = renderTrickProblemList({
+        publicProblems: item.problemList?.problems ?? [], localProblems: options.getLocalProblems(item),
+        canManagePublic: canEdit(item) && !!options.savePublicProblems,
+        preferredScope: problemScope, onScopeChange: value => { problemScope = value; },
+        renderProblem: options.renderProblem, errorMessage: options.errorMessage,
+        saveLocal: async entries => {
+          if (!sameContext(problemContext, options.getContext())) throw new Error('账号或资料库已变化，请重新打开题单');
+          await options.saveLocalProblems(item, entries);
+        },
+        savePublic: async entries => {
+          const save = options.savePublicProblems;
+          if (!save || !sameContext(problemContext, options.getContext()) || !canEdit(item)) throw new Error('账号、资料库或题单编辑权限已变化');
+          if (options.getBusy()) throw new Error('请等待当前操作完成');
+          options.setBusy(true);
+          try {
+            const saved = await save({ path: item.path, trickSha: item.sha, sha: problemListSha, problems: entries, repo: problemContext.repo, sourceKey: problemContext.sourceKey });
+            if (!sameContext(problemContext, options.getContext()) || !saved.problemList) throw new Error('请重新同步后查看公共题单');
+            problemListSha = saved.problemList.sha;
+            options.setItems(options.getItems().map(row => row.path === saved.path && row.sourceKey === saved.sourceKey ? saved : row));
+          } finally { options.setBusy(false); }
+        },
+      });
+      reader.append(top, el('h2', 'trick-reader-title', item.title), author(item), intro, renderRecommendation(item.recommendation, item), body, problems); host.append(reader); return;
     }
     selected = null;
     const toolbar = el('div', 'tricks-toolbar');

@@ -2,6 +2,57 @@ const maxSourceLength = 20000;
 const maxSvgLength = 2000000;
 let framePromise: Promise<HTMLIFrameElement> | undefined;
 let sequence = 0;
+type DiagramTheme = 'light' | 'dark';
+const diagramSources = new WeakMap<HTMLImageElement, string>();
+const watchedDocuments = new WeakSet<Document>();
+
+function diagramTheme(document: Document): DiagramTheme {
+  return document.body.dataset.theme === 'dark' ? 'dark' : 'light';
+}
+
+async function loadDiagramImage(document: Document, source: string, theme: DiagramTheme): Promise<HTMLImageElement> {
+  const { svg, title } = await render(document, source, theme);
+  const image = document.createElement('img');
+  image.className = 'markdown-mermaid-image';
+  image.alt = title;
+  image.dataset.diagramTheme = theme;
+  // SVG in image context is inert and cannot run scripts or load external resources.
+  image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  await image.decode();
+  return image;
+}
+
+async function refreshDiagram(image: HTMLImageElement, theme: DiagramTheme): Promise<void> {
+  const source = diagramSources.get(image);
+  if (!image.isConnected || source === undefined || image.dataset.diagramTheme === theme) return;
+  const document = image.ownerDocument;
+  try {
+    const next = await loadDiagramImage(document, source, theme);
+    if (!image.isConnected || theme !== diagramTheme(document)) return;
+    diagramSources.set(next, source);
+    image.replaceWith(next);
+  } catch { /* Keep the last working image and its source. */ }
+}
+
+function watchTheme(document: Document): void {
+  if (watchedDocuments.has(document)) return;
+  watchedDocuments.add(document);
+  let refreshing = false;
+  new MutationObserver(async () => {
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      let theme: DiagramTheme;
+      do {
+        theme = diagramTheme(document);
+        for (const image of document.querySelectorAll<HTMLImageElement>('img.markdown-mermaid-image')) {
+          if (theme !== diagramTheme(document)) break;
+          await refreshDiagram(image, theme);
+        }
+      } while (theme !== diagramTheme(document));
+    } finally { refreshing = false; }
+  }).observe(document.body, { attributes: true, attributeFilter: ['data-theme'] });
+}
 
 function renderer(document: Document): Promise<HTMLIFrameElement> {
   if (framePromise) return framePromise;
@@ -23,7 +74,7 @@ function renderer(document: Document): Promise<HTMLIFrameElement> {
   return framePromise;
 }
 
-async function render(document: Document, source: string): Promise<{ svg: string; title: string }> {
+async function render(document: Document, source: string, theme: DiagramTheme): Promise<{ svg: string; title: string }> {
   const frame = await renderer(document);
   const target = frame.contentWindow;
   if (!target) throw new Error('Mermaid renderer unavailable');
@@ -40,7 +91,7 @@ async function render(document: Document, source: string): Promise<{ svg: string
       else reject(new Error('Invalid Mermaid diagram'));
     }
     window.addEventListener('message', receive);
-    target.postMessage({ id, source }, '*');
+    target.postMessage({ id, source, theme }, '*');
   });
 }
 
@@ -48,6 +99,7 @@ export function renderMarkdownMermaid(container: HTMLElement): void {
   // Capture text before code controls or syntax highlighting can insert helper nodes.
   const blocks = [...container.querySelectorAll<HTMLElement>('pre > code.language-mermaid')].map(code => ({ code, source: code.textContent ?? '' }));
   if (!blocks.length) return;
+  watchTheme(container.ownerDocument);
   void (async () => {
     // Readers assemble the article before mounting it.
     await Promise.resolve();
@@ -58,15 +110,8 @@ export function renderMarkdownMermaid(container: HTMLElement): void {
       if (!block) continue;
       try {
         if (index >= 20 || source.length > maxSourceLength) throw new Error('Diagram limit');
-        const { svg, title } = await render(container.ownerDocument, source);
-        if (!container.contains(block) || !block.isConnected) continue;
         const document = container.ownerDocument;
-        const image = document.createElement('img');
-        image.className = 'markdown-mermaid-image';
-        image.alt = title;
-        // SVG in image context is inert and cannot run scripts or load external resources.
-        image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-        await image.decode();
+        const image = await loadDiagramImage(document, source, diagramTheme(document));
         if (!container.contains(block) || !block.isConnected) continue;
         const figure = document.createElement('figure');
         figure.className = 'markdown-mermaid';
@@ -79,6 +124,8 @@ export function renderMarkdownMermaid(container: HTMLElement): void {
         block.replaceWith(figure);
         details.append(summary, block);
         figure.append(preview, details);
+        diagramSources.set(image, source);
+        await refreshDiagram(image, diagramTheme(document));
       } catch {
         if (!container.contains(block) || !block.isConnected) continue;
         const message = container.ownerDocument.createElement('p');

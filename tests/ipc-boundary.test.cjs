@@ -14,7 +14,7 @@ const methods = [
   'bootstrap', 'sync', 'submit', 'comment', 'openExternal', 'openAuthUrl', 'formatCode',
   'saveSettings', 'login', 'logout', 'saveClistCredentials', 'clearClistCredentials', 'getClistStatus',
   'cancelLogin', 'getComments', 'propose',
-  'updateLocal', 'exportLocal', 'exportMarkdown', 'saveDocument', 'saveTrick', 'deleteTrick', 'saveAlgorithmTopic', 'updateAlgorithmTopic', 'deleteAlgorithmTopic', 'saveLearningGate', 'saveLearningCurriculum', 'saveAlgorithmNodeContent', 'saveAlgorithmNote', 'deleteAlgorithmNote',
+  'updateLocal', 'exportLocal', 'exportMarkdown', 'saveDocument', 'saveTrick', 'saveTrickProblemList', 'deleteTrick', 'saveAlgorithmTopic', 'updateAlgorithmTopic', 'deleteAlgorithmTopic', 'saveLearningGate', 'saveLearningCurriculum', 'saveAlgorithmNodeContent', 'saveAlgorithmNote', 'deleteAlgorithmNote',
   'deleteDocument', 'deleteIssue', 'refreshAccount', 'checkStartupUpdates', 'checkForUpdates',
   'downloadUpdate', 'installUpdate', 'getTagCatalog', 'requestTag', 'getTagReview', 'reviewTag'
 ];

@@ -438,10 +438,10 @@
     if (text3 !== void 0) node4.textContent = String(text3);
     return node4;
   }
-  function button(text3, className, action3) {
+  function button(text3, className, action4) {
     const node4 = element("button", className, text3);
     node4.type = "button";
-    node4.addEventListener("click", action3);
+    node4.addEventListener("click", action4);
     return node4;
   }
   function metadata(code) {
@@ -905,9 +905,9 @@
       const row2 = element("div", "platform-binding-row");
       row2.dataset.platform = platform.code;
       const label = element("span", "platform-binding-name", platform.name);
-      const action3 = button(bound(platform.code) ? username(platform.code) : "绑定账号", "platform-button platform-bind-account", () => openDialog(platform.code));
-      action3.disabled = pending.has(platform.code);
-      row2.append(label, action3);
+      const action4 = button(bound(platform.code) ? username(platform.code) : "绑定账号", "platform-button platform-bind-account", () => openDialog(platform.code));
+      action4.disabled = pending.has(platform.code);
+      row2.append(label, action4);
       rows.append(row2);
     }
     root2.classList.add("notebook-platforms", "platform-settings");
@@ -1417,10 +1417,10 @@
     if (text3 !== void 0) node4.textContent = String(text3);
     return node4;
   };
-  function button2(text3, className, action3) {
+  function button2(text3, className, action4) {
     const node4 = el("button", className, text3);
     node4.type = "button";
-    node4.addEventListener("click", action3);
+    node4.addEventListener("click", action4);
     return node4;
   }
   function field(label, name, type, placeholder, maxLength) {
@@ -1517,14 +1517,14 @@
       });
     }
   }
-  async function mutate2(action3, payload, errorNode, success) {
+  async function mutate2(action4, payload, errorNode, success) {
     if (busy) return false;
     showError2(errorNode, "");
     updateBusy(true);
     let next;
     try {
       if (typeof bridge2?.plannerAction !== "function") throw new Error("计划暂不可用，请稍后重试。");
-      next = await bridge2.plannerAction(...[action3, payload]);
+      next = await bridge2.plannerAction(...[action4, payload]);
       if (!next || !Array.isArray(next.problems) || !Array.isArray(next.tasks)) throw new Error("保存结果无效，请重试。");
     } catch (error) {
       showError2(errorNode, errorText2(error));
@@ -1927,10 +1927,10 @@
       });
       return parent;
     }
-    function button10(label, className, action3) {
+    function button10(label, className, action4) {
       const node4 = element5("button", className, label);
       node4.type = "button";
-      node4.addEventListener("click", action3);
+      node4.addEventListener("click", action4);
       return node4;
     }
     const contestPlatforms = [
@@ -2314,10 +2314,10 @@
     if (text3 !== void 0) element5.textContent = text3;
     return element5;
   }
-  function button3(label, className, action3) {
+  function button3(label, className, action4) {
     const element5 = node2("button", `button ${className}`, label);
     element5.type = "button";
-    element5.addEventListener("click", action3);
+    element5.addEventListener("click", action4);
     return element5;
   }
   function field2(label, control, hint) {
@@ -2549,14 +2549,14 @@
       approve.disabled = !view.suggestion || Boolean(view.suggestion.tags?.length && !view.canSupplementTags) || Boolean((view.suggestion.cfRating != null || view.suggestion.luoguDifficulty && view.suggestion.luoguDifficulty !== "暂无评定") && !view.canSupplementDifficulty);
       dialog3.setAttribute("aria-busy", "false");
     }
-    async function run(action3) {
+    async function run(action4) {
       if (busy2 || !dialog3.isConnected) return;
       busy2 = true;
       error.hidden = true;
       dialog3.setAttribute("aria-busy", "true");
       syncDisabled();
       try {
-        await action3();
+        await action4();
       } catch (failure) {
         if (dialog3.isConnected) {
           error.textContent = failure instanceof Error ? failure.message : "操作失败，请重试";
@@ -3912,6 +3912,54 @@
   var maxSvgLength = 2e6;
   var framePromise;
   var sequence2 = 0;
+  var diagramSources = /* @__PURE__ */ new WeakMap();
+  var watchedDocuments = /* @__PURE__ */ new WeakSet();
+  function diagramTheme(document2) {
+    return document2.body.dataset.theme === "dark" ? "dark" : "light";
+  }
+  async function loadDiagramImage(document2, source, theme) {
+    const { svg, title } = await render4(document2, source, theme);
+    const image = document2.createElement("img");
+    image.className = "markdown-mermaid-image";
+    image.alt = title;
+    image.dataset.diagramTheme = theme;
+    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    await image.decode();
+    return image;
+  }
+  async function refreshDiagram(image, theme) {
+    const source = diagramSources.get(image);
+    if (!image.isConnected || source === void 0 || image.dataset.diagramTheme === theme) return;
+    const document2 = image.ownerDocument;
+    try {
+      const next = await loadDiagramImage(document2, source, theme);
+      if (!image.isConnected || theme !== diagramTheme(document2)) return;
+      diagramSources.set(next, source);
+      image.replaceWith(next);
+    } catch {
+    }
+  }
+  function watchTheme(document2) {
+    if (watchedDocuments.has(document2)) return;
+    watchedDocuments.add(document2);
+    let refreshing = false;
+    new MutationObserver(async () => {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        let theme;
+        do {
+          theme = diagramTheme(document2);
+          for (const image of document2.querySelectorAll("img.markdown-mermaid-image")) {
+            if (theme !== diagramTheme(document2)) break;
+            await refreshDiagram(image, theme);
+          }
+        } while (theme !== diagramTheme(document2));
+      } finally {
+        refreshing = false;
+      }
+    }).observe(document2.body, { attributes: true, attributeFilter: ["data-theme"] });
+  }
   function renderer(document2) {
     if (framePromise) return framePromise;
     framePromise = new Promise((resolve, reject) => {
@@ -3935,7 +3983,7 @@
     });
     return framePromise;
   }
-  async function render4(document2, source) {
+  async function render4(document2, source, theme) {
     const frame = await renderer(document2);
     const target = frame.contentWindow;
     if (!target) throw new Error("Mermaid renderer unavailable");
@@ -3958,12 +4006,13 @@
         else reject(new Error("Invalid Mermaid diagram"));
       }
       window.addEventListener("message", receive);
-      target.postMessage({ id, source }, "*");
+      target.postMessage({ id, source, theme }, "*");
     });
   }
   function renderMarkdownMermaid(container) {
     const blocks = [...container.querySelectorAll("pre > code.language-mermaid")].map((code) => ({ code, source: code.textContent ?? "" }));
     if (!blocks.length) return;
+    watchTheme(container.ownerDocument);
     void (async () => {
       await Promise.resolve();
       for (const [index, { code, source }] of blocks.entries()) {
@@ -3973,14 +4022,8 @@
         if (!block) continue;
         try {
           if (index >= 20 || source.length > maxSourceLength) throw new Error("Diagram limit");
-          const { svg, title } = await render4(container.ownerDocument, source);
-          if (!container.contains(block) || !block.isConnected) continue;
           const document2 = container.ownerDocument;
-          const image = document2.createElement("img");
-          image.className = "markdown-mermaid-image";
-          image.alt = title;
-          image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-          await image.decode();
+          const image = await loadDiagramImage(document2, source, diagramTheme(document2));
           if (!container.contains(block) || !block.isConnected) continue;
           const figure = document2.createElement("figure");
           figure.className = "markdown-mermaid";
@@ -3993,6 +4036,8 @@
           block.replaceWith(figure);
           details.append(summary, block);
           figure.append(preview, details);
+          diagramSources.set(image, source);
+          await refreshDiagram(image, diagramTheme(document2));
         } catch {
           if (!container.contains(block) || !block.isConnected) continue;
           const message = container.ownerDocument.createElement("p");
@@ -4239,7 +4284,8 @@
         favorites: Array.isArray(raw?.favorites) ? raw.favorites : [],
         mastery: raw?.mastery && typeof raw.mastery === "object" ? raw.mastery : {},
         draft: raw?.draft && typeof raw.draft === "object" ? raw.draft : {},
-        learningPaths: raw?.learningPaths && typeof raw.learningPaths === "object" && !Array.isArray(raw.learningPaths) ? raw.learningPaths : {}
+        learningPaths: raw?.learningPaths && typeof raw.learningPaths === "object" && !Array.isArray(raw.learningPaths) ? raw.learningPaths : {},
+        ...raw?.trickProblemLists && typeof raw.trickProblemLists === "object" && !Array.isArray(raw.trickProblemLists) ? { trickProblemLists: raw.trickProblemLists } : {}
       };
     };
   }
@@ -4258,10 +4304,10 @@
       children.filter(Boolean).forEach((child) => parent.append(child));
       return parent;
     }
-    function button10(label, className, action3) {
+    function button10(label, className, action4) {
       const node4 = element5("button", className, label);
       node4.type = "button";
-      node4.addEventListener("click", action3);
+      node4.addEventListener("click", action4);
       return node4;
     }
     const stateLabels = { unreviewed: "待复习", reviewing: "复习中", mastered: "已掌握" };
@@ -5176,10 +5222,10 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       children.filter(Boolean).forEach((child) => parent.append(child));
       return parent;
     }
-    function button10(label, className, action3) {
+    function button10(label, className, action4) {
       const node4 = element5("button", className, label);
       node4.type = "button";
-      node4.addEventListener("click", action3);
+      node4.addEventListener("click", action4);
       return node4;
     }
     function favorite(record2) {
@@ -5218,10 +5264,10 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       });
       return row2;
     }
-    function empty(title, description, action3) {
+    function empty(title, description, action4) {
       const box = element5("div", "empty-state");
       append(box, element5("div", "empty-icon", "⌑"), element5("h3", "", title), element5("p", "", description));
-      if (action3) box.append(button10(action3.label, "button secondary", action3.fn));
+      if (action4) box.append(button10(action4.label, "button secondary", action4.fn));
       return box;
     }
     let focusedDetail = false;
@@ -5266,6 +5312,45 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       resetDetail();
       return false;
     }
+    function fillProblemRow(row2, record2, titleControl) {
+      const platform = platformLabel(record2);
+      const identity2 = element5("span", "problem-id", record2.pid || "—");
+      const algorithms = tags(record2);
+      algorithms.classList.add("problem-algorithms");
+      algorithms.title = (record2.tags || []).join(" · ");
+      const problem = append(element5("div", "problem-summary"), titleControl ?? element5("h2", "card-title", record2.title || "未命名错题"));
+      const difficulty2 = element5("span", "problem-difficulty");
+      const native = difficultyBadge(record2);
+      if (native) difficulty2.append(native);
+      if (platformCode(record2.platform) !== "LG" && record2.luoguDifficulty) difficulty2.append(supplementaryDifficultyBadge(record2));
+      if (!difficulty2.childElementCount) difficulty2.append(element5("span", "problem-difficulty-empty", titleControl ? "—" : "未标注"));
+      if (titleControl && !algorithms.childElementCount) algorithms.textContent = "—";
+      const author = recordAuthor(record2, getAccount());
+      const authorCell = append(element5("span", "problem-author"), authorAvatar(author), element5("span", "record-author-name", author.name));
+      authorCell.title = author.name;
+      authorCell.setAttribute("aria-label", `作者 ${author.name}`);
+      if (titleControl && !record2.author && record2.authorId == null && record2.ownerId == null) {
+        authorCell.replaceChildren("—");
+        authorCell.removeAttribute("title");
+        authorCell.removeAttribute("aria-label");
+      }
+      const updated = element5("time", "problem-updated", titleControl && !record2.updatedAt ? "—" : date(record2.updatedAt));
+      const timestamp2 = new Date(record2.updatedAt);
+      if (Number.isFinite(timestamp2.getTime())) updated.dateTime = timestamp2.toISOString();
+      append(row2, platform, identity2, algorithms, problem, difficulty2, authorCell, updated);
+    }
+    function renderLinkedProblem(record2, url) {
+      const row2 = element5("div", "problem-list-row");
+      const link = element5("a", "card-title", record2.title || "未命名题目");
+      link.href = url;
+      link.title = record2.title || "";
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        void openExternal(url);
+      });
+      fillProblemRow(row2, record2, link);
+      return row2;
+    }
     function renderLibrary(items) {
       if (!items.some((record3) => key(record3) === getSelected())) setSelected(items[0] ? key(items[0]) : null);
       const list = $("#record-list");
@@ -5305,29 +5390,11 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         });
         if (publicList) {
           card.classList.add("problem-list-row");
-          const platform = platformLabel(record3);
-          const identity2 = element5("span", "problem-id", record3.pid || "—");
-          const algorithms = tags(record3);
-          algorithms.classList.add("problem-algorithms");
-          algorithms.title = (record3.tags || []).join(" · ");
-          const problem = append(element5("div", "problem-summary"), element5("h2", "card-title", record3.title || "未命名错题"));
-          const difficulty2 = element5("span", "problem-difficulty");
-          const native = difficultyBadge(record3);
-          if (native) difficulty2.append(native);
-          if (platformCode(record3.platform) !== "LG" && record3.luoguDifficulty) difficulty2.append(supplementaryDifficultyBadge(record3));
-          if (!difficulty2.childElementCount) difficulty2.append(element5("span", "problem-difficulty-empty", "未标注"));
-          const author = recordAuthor(record3, getAccount());
-          const authorCell = append(element5("span", "problem-author"), authorAvatar(author), element5("span", "record-author-name", author.name));
-          authorCell.title = author.name;
-          authorCell.setAttribute("aria-label", `作者 ${author.name}`);
-          const updated = element5("time", "problem-updated", date(record3.updatedAt));
-          const timestamp2 = new Date(record3.updatedAt);
-          if (Number.isFinite(timestamp2.getTime())) updated.dateTime = timestamp2.toISOString();
-          append(card, platform, identity2, algorithms, problem, difficulty2, authorCell, updated);
+          fillProblemRow(card, record3);
           if (favorite(record3)) {
             const mark = element5("span", "problem-favorite", "★");
             mark.setAttribute("aria-label", "已收藏");
-            problem.querySelector("h2").append(mark);
+            card.querySelector("h2").append(mark);
           }
         } else {
           const author = recordAuthor(record3, getAccount());
@@ -5511,7 +5578,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         if (container.isConnected) container.replaceChildren(element5("div", "comment-empty", `讨论暂不可用：${errorMessage(error)}`));
       }
     }
-    return { favorite, mastery, tags, openDetail, closeDetail, resetDetail, isFocusedDetail, renderFocusedDetail, renderLibrary, renderDetail, loadComments, changeLocal };
+    return { favorite, mastery, tags, openDetail, closeDetail, resetDetail, isFocusedDetail, renderFocusedDetail, renderLibrary, renderDetail, renderLinkedProblem, loadComments, changeLocal };
   }
 
   // src/renderer/account/library-sync-panel.ts
@@ -5818,13 +5885,13 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       view.clearInterval(timer);
       timer = null;
     }
-    async function runAction(kind, action3) {
+    async function runAction(kind, action4) {
       if (actionPending !== null && kind !== "pause" || destroyed) return;
       actionPending = kind;
       error.hidden = true;
       syncControls();
       try {
-        await action3();
+        await action4();
       } catch (failure) {
         reportError(failure);
       } finally {
@@ -6191,7 +6258,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       view.clearInterval(timer);
       timer = null;
     }
-    async function runAction(kind, action3) {
+    async function runAction(kind, action4) {
       if (destroyed) return;
       if (kind === "start") {
         if (actionPending !== null || isRunningState(current) || clist?.configured !== true) return;
@@ -6203,7 +6270,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       error.hidden = true;
       syncControls();
       try {
-        await action3();
+        await action4();
       } catch (failure) {
         reportError(failure);
       } finally {
@@ -6751,7 +6818,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         refreshing = false;
       }
     }
-    async function action3(kind) {
+    async function action4(kind) {
       if (destroyed) return;
       if (kind === "start" ? starting || pausing || running() || !configured : pausing || current?.pauseRequested === true || !(running() || starting && startVersion === version)) return;
       if (kind === "start") starting = true;
@@ -6792,10 +6859,10 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       timer = null;
     }
     startButton.addEventListener("click", () => {
-      void action3("start");
+      void action4("start");
     });
     pauseButton.addEventListener("click", () => {
-      void action3("pause");
+      void action4("pause");
     });
     controls();
     start();
@@ -7376,7 +7443,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       const ok = await accountAction("login");
       if (ok) $("#account-dialog").close();
     }
-    async function accountAction(action3) {
+    async function accountAction(action4) {
       if (getBusy()) return false;
       if (demo) {
         $("#account-error").hidden = false;
@@ -7385,14 +7452,14 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       }
       setBusy(true);
       $("#account-error").hidden = true;
-      const resumeSync = action3 === "login" || action3 === "switch" ? reauthNeeded() || quotaBlocked() : false;
+      const resumeSync = action4 === "login" || action4 === "switch" ? reauthNeeded() || quotaBlocked() : false;
       const previousError = getError();
       let loggedIn = false;
       try {
-        if (action3 === "refresh") applyPayload(await call("refreshAccount"));
+        if (action4 === "refresh") applyPayload(await call("refreshAccount"));
         else {
-          if (action3 === "logout" || action3 === "switch") await call("logout");
-          if (action3 === "login" || action3 === "switch") {
+          if (action4 === "logout" || action4 === "switch") await call("logout");
+          if (action4 === "login" || action4 === "switch") {
             $("#auth-message").textContent = "正在请求设备授权…";
             $("#auth-code").textContent = "";
             $("#auth-open-button").hidden = true;
@@ -7419,7 +7486,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
           renderAccount();
         } catch (_) {
         }
-        if (!loggedIn && previousError && (action3 === "login" || action3 === "switch")) {
+        if (!loggedIn && previousError && (action4 === "login" || action4 === "switch")) {
           setError(previousError);
           updateStatus();
         }
@@ -7521,8 +7588,8 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
     });
     $("#clist-save-button")?.addEventListener("click", () => void saveClistCredentials());
     $("#clist-clear-button")?.addEventListener("click", () => void clearClistCredentials());
-    ["login", "logout", "switch", "refresh"].forEach((action3) => {
-      document.getElementById(`account-${action3}`).addEventListener("click", () => accountAction(action3));
+    ["login", "logout", "switch", "refresh"].forEach((action4) => {
+      document.getElementById(`account-${action4}`).addEventListener("click", () => accountAction(action4));
     });
     if (typeof bridge3?.onAuthProgress === "function") bridge3.onAuthProgress(receiveAuthProgress);
     $("#auth-open-button").addEventListener("click", openAuthUrl);
@@ -7846,16 +7913,16 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
   var active2 = null;
   var instanceId = 0;
   function element3(tag, className, text3) {
-    const el5 = document.createElement(tag);
-    if (className) el5.className = className;
-    if (text3 !== void 0) el5.textContent = String(text3);
-    return el5;
+    const el6 = document.createElement(tag);
+    if (className) el6.className = className;
+    if (text3 !== void 0) el6.textContent = String(text3);
+    return el6;
   }
-  function button6(text3, className, action3) {
-    const el5 = element3("button", className, text3);
-    el5.type = "button";
-    el5.addEventListener("click", action3);
-    return el5;
+  function button6(text3, className, action4) {
+    const el6 = element3("button", className, text3);
+    el6.type = "button";
+    el6.addEventListener("click", action4);
+    return el6;
   }
   function isDirectory(node4) {
     return !isAlgorithmLeaf(node4);
@@ -8928,9 +8995,9 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
     for (const entry2 of data.indexEntries) {
       const index = element4("section", "arm-topic-index"), text3 = element4("div", "");
       text3.append(element4("strong", "", entry2.label), element4("p", "", "CDQ 分治、整体二分、莫队与特殊题型，按需要查阅专项索引。"));
-      const action3 = button7("查看专项索引 →", "arm-index-button", () => open2(entry2.id));
-      action3.dataset.node = entry2.id;
-      index.append(text3, action3);
+      const action4 = button7("查看专项索引 →", "arm-index-button", () => open2(entry2.id));
+      action4.dataset.node = entry2.id;
+      index.append(text3, action4);
       root2.append(index);
     }
     const dialog3 = element4("dialog", "arm-detail-dialog");
@@ -9050,12 +9117,12 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       choices.append(element4("h3", "", "知识点"));
       const links = element4("div", "arm-resource-links");
       for (const leaf of options.tree ? roadmapLeaves(options.tree, node4) : []) {
-        const action3 = button7(leaf.label, "arm-leaf-link", () => {
+        const action4 = button7(leaf.label, "arm-leaf-link", () => {
           dialog3.close();
           options.onOpenLeaf?.(leaf.id);
         });
-        action3.dataset.topicId = leaf.id;
-        links.append(action3);
+        action4.dataset.topicId = leaf.id;
+        links.append(action4);
       }
       if (links.childElementCount) choices.append(links);
       else choices.append(element4("p", "arm-fine-print", "暂无可浏览的知识点。"));
@@ -9104,8 +9171,8 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       } finally {
         pending2 = false;
         if (!destroyed) {
-          const action3 = detailBody.querySelector(".arm-focus-button");
-          if (action3) action3.disabled = !options.onFocus;
+          const action4 = detailBody.querySelector(".arm-focus-button");
+          if (action4) action4.disabled = !options.onFocus;
         }
       }
     }
@@ -10777,10 +10844,10 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
     if (text3 !== void 0) n.textContent = text3;
     return n;
   }
-  function button8(text3, cls, action3) {
+  function button8(text3, cls, action4) {
     const b = el2("button", text3, `arm-button ${cls}`);
     b.type = "button";
-    b.addEventListener("click", action3);
+    b.addEventListener("click", action4);
     return b;
   }
   function directoryTree(node4) {
@@ -10867,8 +10934,8 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       body.replaceChildren();
       title.textContent = selected2 ? selected2.label : `${node4.label} · 目录`;
       dialog3.setAttribute("aria-label", selected2 ? `${selected2.label}知识点` : `${node4.label}目录`);
-      const scopes = el2("nav", void 0, "arm-note-scope");
-      scopes.setAttribute("aria-label", "笔记范围");
+      const scopes2 = el2("nav", void 0, "arm-note-scope");
+      scopes2.setAttribute("aria-label", "笔记范围");
       for (const value of ["public", "personal"]) {
         const control = button8(value === "public" ? "公开笔记" : "我的笔记", "arm-scope-button", () => {
           scope2 = value;
@@ -10876,22 +10943,22 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         });
         control.dataset.scope = value;
         control.setAttribute("aria-pressed", String(value === scope2));
-        scopes.append(control);
+        scopes2.append(control);
       }
-      body.append(scopes);
+      body.append(scopes2);
       if (!selected2) {
         body.append(renderIntroduction());
         const choices = el2("section", void 0, "arm-leaf-choices");
         choices.append(el2("h3", "知识点"));
         const links = el2("div", void 0, "arm-resource-links");
         for (const leaf2 of roadmapLeaves(tree, node4)) {
-          const action3 = button8(leaf2.label, "arm-leaf-link", () => {
+          const action4 = button8(leaf2.label, "arm-leaf-link", () => {
             selected2 = leaf2;
             dialog3.scrollTop = 0;
             render7();
           });
-          action3.dataset.topicId = leaf2.id;
-          links.append(action3);
+          action4.dataset.topicId = leaf2.id;
+          links.append(action4);
         }
         if (links.childElementCount) choices.append(links);
         else choices.append(el2("p", "暂无可浏览的知识点。", "arm-fine-print"));
@@ -11004,10 +11071,10 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       children.filter(Boolean).forEach((child) => parent.append(child));
       return parent;
     }
-    function button10(label, className, action3) {
+    function button10(label, className, action4) {
       const node4 = element5("button", className, label);
       node4.type = "button";
-      node4.addEventListener("click", action3);
+      node4.addEventListener("click", action4);
       return node4;
     }
     function mutationContext() {
@@ -11687,16 +11754,329 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
   function isTrickTier(value) {
     return trickTiers.some((tier) => tier === value);
   }
+  function trickProblemUrl(value) {
+    if (typeof value !== "string" || value.length > 2048 || !/^https?:\/\//i.test(value.trim()) || /[\s\\\p{Cc}]/u.test(value.trim())) throw new Error("请输入完整的 HTTP 或 HTTPS 题目链接");
+    const url = new URL(value.trim());
+    if (url.username || url.password || url.port || url.href.length > 2048) throw new Error("题目链接不能包含凭据或自定义端口");
+    url.hash = "";
+    return url.href;
+  }
+  function trickProblemKey(value) {
+    const url = new URL(trickProblemUrl(value));
+    const path = url.pathname.replace(/\/$/, "");
+    let match2;
+    if (["codeforces.com", "www.codeforces.com", "contest.codeforces.com"].includes(url.hostname)) {
+      match2 = /^\/(?:problemset\/problem\/(\d+)\/|contest\/(\d+)\/problem\/|gym\/(\d+)\/problem\/)([a-z][a-z0-9]*)$/i.exec(path);
+      if (match2) return `${match2[3] ? "gym" : "cf"}:${match2[1] ?? match2[2] ?? match2[3]}${match2[4].toUpperCase()}`;
+    } else if (["luogu.com.cn", "www.luogu.com.cn", "luogu.com", "www.luogu.com"].includes(url.hostname)) {
+      match2 = /^\/problem\/([a-z][a-z0-9_-]*)$/i.exec(path);
+      if (match2) return `lg:${match2[1].toUpperCase()}`;
+    } else if (["atcoder.jp", "www.atcoder.jp"].includes(url.hostname)) {
+      match2 = /^\/contests\/[^/]+\/tasks\/([\w-]+)$/.exec(path);
+      if (match2) return `at:${match2[1]}`;
+    }
+    return url.href;
+  }
+  function validateTrickProblems(value) {
+    if (!Array.isArray(value) || value.length > 100) throw new Error("每个题单最多保存 100 道题");
+    const seen = /* @__PURE__ */ new Set();
+    return Array.from(value, (entry2) => {
+      if (!entry2 || typeof entry2 !== "object" || Array.isArray(entry2) || !("url" in entry2) || !("title" in entry2)) throw new Error("题单条目格式无效");
+      const url = trickProblemUrl(entry2.url), key = trickProblemKey(url);
+      if (seen.has(key)) throw new Error("题单中已有这道题");
+      seen.add(key);
+      if (typeof entry2.title !== "string" || entry2.title.length > 180 || /[\p{Cc}]/u.test(entry2.title)) throw new Error("题目名称须为单行文本，最多 180 字");
+      const parsed = new URL(url);
+      const last = parsed.pathname.split("/").filter(Boolean).at(-1) || parsed.hostname;
+      let fallback = last;
+      try {
+        fallback = decodeURIComponent(last);
+      } catch {
+      }
+      return { url, title: entry2.title.trim() || fallback.replace(/[\p{Cc}]/gu, "").trim().slice(0, 180) || parsed.hostname };
+    });
+  }
+
+  // src/renderer/tricks/problem-list.ts
+  var scopes = ["public", "local"];
+  var scopeLabels = { public: "公开题单", local: "本地题单" };
+  var columns = ["平台", "题号", "算法标签", "题目", "难度", "作者", "更新"];
+  var nextListId = 0;
+  function el3(tag, className = "", text3) {
+    const node4 = document.createElement(tag);
+    if (className) node4.className = className;
+    if (text3 !== void 0) node4.textContent = text3;
+    return node4;
+  }
+  function action2(label, style, run) {
+    const button10 = el3("button", `button ${style}`, label);
+    button10.type = "button";
+    button10.addEventListener("click", run);
+    return button10;
+  }
+  function problemFields(problem, labelPrefix = "") {
+    const url = el3("input");
+    url.type = "url";
+    url.value = problem.url;
+    url.placeholder = "https://…";
+    url.autocomplete = "off";
+    url.spellcheck = false;
+    const title = el3("input");
+    title.value = problem.title;
+    title.placeholder = "留空则从链接生成";
+    const urlLabel = el3("label", "", `${labelPrefix}题目链接`);
+    const titleLabel = el3("label", "", `${labelPrefix}题目名称（可选）`);
+    urlLabel.append(url);
+    titleLabel.append(title);
+    return { url, title, urlLabel, titleLabel };
+  }
+  function renderScope(options, scope2) {
+    const isPublic = scope2 === "public";
+    const label = scopeLabels[scope2];
+    let problems = isPublic ? options.publicProblems : options.localProblems;
+    const panel = el3("div", "trick-problem-panel");
+    panel.setAttribute("role", "tabpanel");
+    const scroll = el3("div", "trick-problem-scroll public-problem-list");
+    scroll.tabIndex = 0;
+    scroll.setAttribute("role", "region");
+    scroll.setAttribute("aria-label", `${label}列表`);
+    const table = el3("div");
+    table.setAttribute("role", "table");
+    table.setAttribute("aria-label", label);
+    const heading = el3("div", "problem-list-columns");
+    heading.setAttribute("role", "row");
+    for (const column of columns) {
+      const cell = el3("span", "", column);
+      cell.setAttribute("role", "columnheader");
+      heading.append(cell);
+    }
+    const rows = el3("div");
+    rows.setAttribute("role", "rowgroup");
+    table.append(heading, rows);
+    scroll.append(table);
+    const empty = el3("p", "trick-problem-empty", `暂无${label}`);
+    panel.append(scroll, empty);
+    function renderRows() {
+      rows.replaceChildren(...problems.map((problem) => {
+        const row2 = options.renderProblem(problem, scope2);
+        row2.setAttribute("role", "row");
+        for (const cell of row2.children) cell.setAttribute("role", "cell");
+        return row2;
+      }));
+      empty.hidden = problems.length > 0;
+    }
+    renderRows();
+    if (isPublic && !options.canManagePublic) return panel;
+    let draft = [];
+    let adding = false;
+    let saving = false;
+    const actions = el3("div", "trick-problem-actions");
+    const startAdd = action2("添加题目", "secondary", () => openEditor2(true));
+    const startEdit = action2("编辑题单", "secondary", () => openEditor2(false));
+    actions.append(startAdd, startEdit);
+    startEdit.hidden = problems.length === 0;
+    const editor2 = el3("fieldset", "trick-problem-editor");
+    editor2.hidden = true;
+    const legend = el3("legend");
+    const editRows = el3("ol", "trick-problem-edit-rows");
+    const addForm = el3("form", "trick-problem-fields");
+    addForm.noValidate = true;
+    addForm.setAttribute("aria-label", "添加练习题目");
+    const added = problemFields({ url: "", title: "" }, "新");
+    added.url.placeholder = "粘贴 HTTP(S) 链接";
+    const stageAdd = el3("button", "button secondary", "加入题单");
+    stageAdd.type = "submit";
+    addForm.append(added.urlLabel, added.titleLabel, stageAdd);
+    const footer = el3("div", "trick-problem-actions");
+    const cancel = action2("取消", "secondary", closeEditor);
+    const save = action2("保存题单", "primary", () => {
+      void saveDraft();
+    });
+    footer.append(cancel, save);
+    editor2.append(legend, editRows, addForm, footer);
+    const status2 = el3("p", "trick-problem-status");
+    status2.setAttribute("role", "status");
+    panel.append(actions, editor2, status2);
+    function showStatus(message = "", kind = "") {
+      status2.dataset.kind = kind;
+      status2.textContent = message;
+    }
+    function updateSave() {
+      const changed = draft.length !== problems.length || draft.some((problem, index) => problem.url.trim() !== problems[index].url || problem.title.trim() !== problems[index].title);
+      save.disabled = saving || !changed && !added.url.value.trim() && !added.title.value.trim();
+    }
+    function renderDraft() {
+      editRows.replaceChildren();
+      const start = adding ? problems.length : 0;
+      for (let index = start; index < draft.length; index += 1) {
+        const problem = draft[index];
+        const row2 = el3("li", "trick-problem-fields");
+        const fields = problemFields(problem, `第 ${index + 1} 题的`);
+        fields.url.addEventListener("input", () => {
+          problem.url = fields.url.value;
+          updateSave();
+        });
+        fields.title.addEventListener("input", () => {
+          problem.title = fields.title.value;
+          updateSave();
+        });
+        const remove = action2("移除", "danger", () => {
+          draft.splice(index, 1);
+          renderDraft();
+          const nextRow = editRows.children[Math.min(index, draft.length - 1) - start];
+          (nextRow?.querySelector("button") ?? added.url).focus();
+        });
+        remove.setAttribute("aria-label", `移除第 ${index + 1} 题`);
+        row2.append(fields.urlLabel, fields.titleLabel, remove);
+        editRows.append(row2);
+      }
+      updateSave();
+    }
+    function openEditor2(addOnly) {
+      adding = addOnly;
+      draft = problems.map((problem) => ({ ...problem }));
+      legend.textContent = addOnly ? `添加到${label}` : `编辑${label}`;
+      addForm.reset();
+      showStatus();
+      renderDraft();
+      actions.hidden = true;
+      editor2.hidden = false;
+      (editRows.querySelector("input") ?? added.url).focus();
+    }
+    function closeEditor() {
+      if (saving) return;
+      const active3 = document.activeElement;
+      editor2.hidden = true;
+      actions.hidden = false;
+      startEdit.hidden = problems.length === 0;
+      showStatus();
+      if (panel.isConnected && !panel.hidden && (active3 === document.body || editor2.contains(active3))) {
+        (adding || startEdit.hidden ? startAdd : startEdit).focus({ preventScroll: true });
+      }
+    }
+    function withNewProblem() {
+      return [...draft, { url: added.url.value, title: added.title.value }];
+    }
+    addForm.addEventListener("input", updateSave);
+    addForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (saving) return;
+      try {
+        const validated = validateTrickProblems(withNewProblem());
+        const newProblem = validated[draft.length];
+        draft.push(newProblem);
+        addForm.reset();
+        renderDraft();
+        showStatus("已加入待保存题单。");
+        added.url.focus();
+      } catch (error) {
+        showStatus(options.errorMessage(error), "error");
+      }
+    });
+    async function saveDraft() {
+      if (saving || save.disabled) return;
+      let next;
+      try {
+        next = validateTrickProblems(added.url.value.trim() || added.title.value.trim() ? withNewProblem() : draft);
+      } catch (error) {
+        showStatus(options.errorMessage(error), "error");
+        return;
+      }
+      saving = true;
+      editor2.disabled = true;
+      editor2.setAttribute("aria-busy", "true");
+      showStatus("正在保存题单…");
+      try {
+        if (isPublic) await options.savePublic(next);
+        else await options.saveLocal(next);
+      } catch (error) {
+        showStatus(`保存失败：${options.errorMessage(error)}`, "error");
+        return;
+      } finally {
+        saving = false;
+        editor2.disabled = false;
+        editor2.removeAttribute("aria-busy");
+      }
+      problems = next;
+      renderRows();
+      closeEditor();
+      showStatus("题单已保存。");
+    }
+    return panel;
+  }
+  function renderTrickProblemList(options) {
+    const id = `trick-problem-list-${++nextListId}`;
+    const section = el3("section", "trick-problem-list");
+    const title = el3("h2", "", "练习题单");
+    title.id = `${id}-heading`;
+    section.setAttribute("aria-labelledby", title.id);
+    const tablist = el3("div", "tricks-view-controls trick-problem-tabs");
+    tablist.setAttribute("role", "tablist");
+    tablist.setAttribute("aria-label", "练习题单范围");
+    const panels = { public: renderScope(options, "public"), local: renderScope(options, "local") };
+    const tabs = {
+      public: action2(scopeLabels.public, "trick-problem-tab", () => select("public")),
+      local: action2(scopeLabels.local, "trick-problem-tab", () => select("local"))
+    };
+    let activeScope = options.preferredScope ?? "public";
+    function updateTabs() {
+      for (const scope2 of scopes) {
+        const selected2 = scope2 === activeScope;
+        tabs[scope2].setAttribute("aria-selected", String(selected2));
+        tabs[scope2].tabIndex = selected2 ? 0 : -1;
+        panels[scope2].hidden = !selected2;
+      }
+    }
+    function select(scope2) {
+      if (activeScope === scope2) return;
+      activeScope = scope2;
+      updateTabs();
+      options.onScopeChange?.(scope2);
+    }
+    for (const scope2 of scopes) {
+      const tab = tabs[scope2];
+      const panel = panels[scope2];
+      tab.id = `${id}-${scope2}-tab`;
+      panel.id = `${id}-${scope2}-panel`;
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-controls", panel.id);
+      panel.setAttribute("aria-labelledby", tab.id);
+      tab.addEventListener("keydown", (event) => {
+        let target;
+        switch (event.key) {
+          case "ArrowLeft":
+          case "ArrowRight":
+            target = scope2 === "public" ? "local" : "public";
+            break;
+          case "Home":
+            target = "public";
+            break;
+          case "End":
+            target = "local";
+            break;
+          default:
+            return;
+        }
+        event.preventDefault();
+        select(target);
+        tabs[target].focus();
+      });
+      tablist.append(tab);
+    }
+    updateTabs();
+    section.append(title, tablist, panels.public, panels.local);
+    return section;
+  }
 
   // src/renderer/tricks/workspace.ts
-  function el3(tag, cls = "", text3) {
+  function el4(tag, cls = "", text3) {
     const node4 = document.createElement(tag);
     node4.className = cls;
     if (text3 !== void 0) node4.textContent = text3;
     return node4;
   }
-  function action2(label, cls, run) {
-    const node4 = el3("button", cls, label);
+  function action3(label, cls, run) {
+    const node4 = el4("button", cls, label);
     node4.type = "button";
     node4.addEventListener("click", run);
     return node4;
@@ -11752,8 +12132,8 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
   }
   function algorithmTags(values = []) {
     if (!values.length) return null;
-    const tags = el3("span", "trick-algorithm-tags");
-    for (const tag of values) tags.append(el3("span", `tag ${tagColorClass(tag)}`, tag));
+    const tags = el4("span", "trick-algorithm-tags");
+    for (const tag of values) tags.append(el4("span", `tag ${tagColorClass(tag)}`, tag));
     return tags;
   }
   function canonicalPrerequisites(ids, catalog) {
@@ -11761,28 +12141,28 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
   }
   function algorithmPicker(config) {
     const { catalog, selected: selected2, max } = config;
-    const group = el3("div", `trick-algorithm-picker ${config.className}`);
+    const group = el4("div", `trick-algorithm-picker ${config.className}`);
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", config.label);
-    const input2 = el3("input", "trick-algorithm-search");
+    const input2 = el4("input", "trick-algorithm-search");
     input2.type = "search";
     input2.value = config.query || "";
     input2.setAttribute("aria-label", `搜索${config.label}`);
     input2.placeholder = "搜索算法名称、别名或标签";
-    const header = el3("div", "trick-algorithm-heading"), count3 = el3("span", "trick-algorithm-count");
+    const header = el4("div", "trick-algorithm-heading"), count3 = el4("span", "trick-algorithm-count");
     count3.setAttribute("aria-live", "polite");
-    header.append(el3("span", "", config.label), count3);
-    const chips = el3("div", "trick-algorithm-chips"), choices = el3("div", "trick-algorithm-options");
+    header.append(el4("span", "", config.label), count3);
+    const chips = el4("div", "trick-algorithm-chips"), choices = el4("div", "trick-algorithm-options");
     const entries = catalog.options.map((option2) => ({ option: option2, terms: [option2.label, option2.id, ...option2.aliases || [], ...option2.legacyIds || [], ...option2.tags || []].join(" ").toLocaleLowerCase() }));
     function renderChoices() {
       const scroll = choices.scrollTop;
       const needle = input2.value.trim().toLocaleLowerCase();
       const matching = entries.filter(({ terms }) => terms.includes(needle));
       choices.replaceChildren();
-      if (!matching.length) choices.append(el3("p", "trick-algorithm-empty", entries.length ? "没有匹配的算法" : "暂无可选算法"));
+      if (!matching.length) choices.append(el4("p", "trick-algorithm-empty", entries.length ? "没有匹配的算法" : "暂无可选算法"));
       for (const { option: option2 } of matching) {
-        const label = el3("label", "trick-algorithm-choice");
-        const check = el3("input", "trick-algorithm-option");
+        const label = el4("label", "trick-algorithm-choice");
+        const check = el4("input", "trick-algorithm-option");
         check.type = "checkbox";
         check.dataset.algorithmId = option2.id;
         check.checked = selected2.has(option2.id);
@@ -11794,7 +12174,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
           for (const node4 of choices.querySelectorAll(".trick-algorithm-option")) node4.disabled = !node4.checked && max !== void 0 && selected2.size >= max;
           config.onChange();
         });
-        const title = el3("span", "trick-algorithm-choice-title", option2.label);
+        const title = el4("span", "trick-algorithm-choice-title", option2.label);
         const tags = algorithmTags(option2?.tags);
         if (tags) title.append(tags);
         label.append(check, title);
@@ -11807,7 +12187,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       chips.replaceChildren();
       for (const id of selected2) {
         const label = algorithmLabel(id, catalog);
-        const chip = action2("", "trick-algorithm-remove", () => {
+        const chip = action3("", "trick-algorithm-remove", () => {
           selected2.delete(id);
           refresh();
           input2.focus();
@@ -11816,9 +12196,9 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         chip.dataset.algorithmId = id;
         chip.setAttribute("aria-label", `移除${label}`);
         if (!catalog.lookup.has(id)) chip.classList.add("trick-prerequisite-unrecognized");
-        const icon = el3("span", "", "×");
+        const icon = el4("span", "", "×");
         icon.setAttribute("aria-hidden", "true");
-        chip.append(el3("span", "", label), icon);
+        chip.append(el4("span", "", label), icon);
         chips.append(chip);
       }
     }
@@ -11853,24 +12233,24 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
     return `${tier} 级 · ${trickTierGuide[tier].label}`;
   }
   function tierBadge(tier) {
-    const badge = el3("span", "trick-tier-badge", `${tier} 级`);
+    const badge = el4("span", "trick-tier-badge", `${tier} 级`);
     badge.dataset.tier = tier;
     badge.title = `${tierLabel(tier)}：${trickTierGuide[tier].description}`;
     return badge;
   }
   function renderTierGuide() {
-    const guide = el3("details", "trick-tier-guide");
-    guide.append(el3("summary", "", "等级说明"));
-    const definitions = el3("dl", "trick-tier-definitions");
+    const guide = el4("details", "trick-tier-guide");
+    guide.append(el4("summary", "", "等级说明"));
+    const definitions = el4("dl", "trick-tier-definitions");
     for (const tier of trickTiers) {
-      const definition = el3("div", "trick-tier-definition");
-      definition.append(el3("dt", "", tierLabel(tier)), el3("dd", "", trickTierGuide[tier].description));
+      const definition = el4("div", "trick-tier-definition");
+      definition.append(el4("dt", "", tierLabel(tier)), el4("dd", "", trickTierGuide[tier].description));
       definitions.append(definition);
     }
-    const unrated = el3("div", "trick-tier-definition");
-    unrated.append(el3("dt", "", "未评级"), el3("dd", "", "尚无维护者评级，不属于 S–E 中的任何一档。"));
+    const unrated = el4("div", "trick-tier-definition");
+    unrated.append(el4("dt", "", "未评级"), el4("dd", "", "尚无维护者评级，不属于 S–E 中的任何一档。"));
     definitions.append(unrated);
-    guide.append(el3("p", "", "等级表示满足前置后的学习优先级，不是算法难度。"), definitions);
+    guide.append(el4("p", "", "等级表示满足前置后的学习优先级，不是算法难度。"), definitions);
     return guide;
   }
   function createTrickWorkspace(options) {
@@ -11882,6 +12262,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
     let view = "latest", learnedQuery = "", readyOnly = false, showTierGuide = false;
     const learned = /* @__PURE__ */ new Set();
     let editor2 = null;
+    let problemScope = "public";
     let list = null;
     let search = null;
     function getCatalog() {
@@ -11896,8 +12277,8 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       return context.canCreate && (context.admin || String(item.authorId) === context.accountId);
     }
     function author(item) {
-      const row2 = el3("span", "trick-author");
-      row2.append(el3("span", "trick-avatar", authorName(item).slice(0, 1)), el3("span", "", authorName(item)));
+      const row2 = el4("span", "trick-author");
+      row2.append(el4("span", "trick-avatar", authorName(item).slice(0, 1)), el4("span", "", authorName(item)));
       return row2;
     }
     function reset() {
@@ -11905,6 +12286,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       query = "";
       selected2 = null;
       listScroll = 0;
+      problemScope = "public";
       view = "latest";
       learnedQuery = "";
       readyOnly = false;
@@ -11922,17 +12304,18 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
     function open2(item) {
       listScroll = window.scrollY;
       selected2 = item.path;
+      problemScope = "public";
       render7();
       host.querySelector(".trick-back")?.focus({ preventScroll: true });
       host.scrollIntoView({ block: "start" });
     }
     function showDelete(item) {
       if (!canEdit(item) || options.getBusy()) return;
-      const context = options.getContext(), dialog3 = el3("dialog", "trick-delete-dialog");
+      const context = options.getContext(), dialog3 = el4("dialog", "trick-delete-dialog");
       dialog3.setAttribute("aria-label", "删除 Trick");
-      const heading = el3("h2", "", "删除 Trick？");
-      const message = el3("p", "", `将从 ${context.repo} 删除「${item.title}」，同步后队员也将不再看到它。`);
-      const error = el3("p", "form-error");
+      const heading = el4("h2", "", "删除 Trick？");
+      const message = el4("p", "", `将从 ${context.repo} 删除「${item.title}」，同步后队员也将不再看到它。`);
+      const error = el4("p", "form-error");
       error.hidden = true;
       error.setAttribute("role", "alert");
       let saving = false;
@@ -11943,9 +12326,9 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
           host.querySelector(".trick-delete")?.focus();
         }
       };
-      const controls = el3("div", "trick-form-actions");
-      controls.append(action2("取消", "button secondary", close));
-      const confirm = action2("确认删除", "button danger", () => {
+      const controls = el4("div", "trick-form-actions");
+      controls.append(action3("取消", "button secondary", close));
+      const confirm = action3("确认删除", "button danger", () => {
         void (async () => {
           if (saving || options.getBusy()) return;
           if (!sameContext(context, options.getContext()) || !canEdit(item)) {
@@ -11993,17 +12376,17 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
     function edit(item) {
       const context = options.getContext();
       if (options.getBusy() || editor2?.open || !context.canCreate || item && !canEdit(item)) return;
-      const previousFocus = document.activeElement, dialog3 = el3("dialog", "trick-editor");
+      const previousFocus = document.activeElement, dialog3 = el4("dialog", "trick-editor");
       editor2 = dialog3;
       const key = draftKey(context, item?.path), draft = readDraft(key);
       const clientId = item?.clientId || draft?.clientId || crypto.randomUUID();
       let baseSha = draft?.baseSha ?? item?.sha ?? "";
       const staleDraft = !!item && !!draft && draft.baseSha !== item.sha;
       dialog3.setAttribute("aria-label", item ? "编辑 Trick" : "新增 Trick");
-      const form = el3("form", "trick-form");
+      const form = el4("form", "trick-form");
       form.noValidate = true;
-      const heading = el3("div", "trick-editor-heading");
-      heading.append(el3("h2", "", item ? "编辑 Trick" : "新增 Trick"));
+      const heading = el4("div", "trick-editor-heading");
+      heading.append(el4("h2", "", item ? "编辑 Trick" : "新增 Trick"));
       let saving = false;
       const close = (keepDraft = true) => {
         if (saving) return;
@@ -12013,48 +12396,48 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         editor2 = null;
         if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
       };
-      heading.append(action2("×", "icon-button", () => close()));
+      heading.append(action3("×", "icon-button", () => close()));
       heading.lastElementChild?.setAttribute("aria-label", "关闭编辑");
-      const destination = el3("p", "trick-editor-destination", `共享到 ${context.repo} · 作者：${item ? authorName(item) : context.displayName}`);
+      const destination = el4("p", "trick-editor-destination", `共享到 ${context.repo} · 作者：${item ? authorName(item) : context.displayName}`);
       function field3(label, control) {
-        const row2 = el3("label", "field");
-        row2.append(el3("span", "", label), control);
+        const row2 = el4("label", "field");
+        row2.append(el4("span", "", label), control);
         return row2;
       }
-      const title = el3("input");
+      const title = el4("input");
       title.name = "title";
       title.maxLength = 180;
       title.required = true;
       title.value = draft?.title ?? item?.title ?? "";
       title.placeholder = "用一句话说清这个技巧";
-      const intro = el3("textarea");
+      const intro = el4("textarea");
       intro.name = "introduction";
       intro.rows = 2;
       intro.maxLength = 2e3;
       intro.required = true;
       intro.value = draft?.introduction ?? item?.introduction ?? "";
       intro.placeholder = "列表里展示的简短说明";
-      const body = el3("textarea");
+      const body = el4("textarea");
       body.name = "body";
       body.rows = 14;
       body.required = true;
       body.value = draft?.body ?? item?.body ?? "";
       body.placeholder = "支持 Markdown、代码块和公式。写下关键观察、适用条件与示例。";
-      const bodyHeading = el3("div", "trick-body-heading");
-      bodyHeading.append(el3("span", "", "具体内容 · Markdown"));
-      const previewToggle = action2("预览", "button subtle", () => {
+      const bodyHeading = el4("div", "trick-body-heading");
+      bodyHeading.append(el4("span", "", "具体内容 · Markdown"));
+      const previewToggle = action3("预览", "button subtle", () => {
         preview.hidden = !preview.hidden;
         body.hidden = !preview.hidden;
         previewToggle.textContent = preview.hidden ? "预览" : "继续编辑";
         if (!preview.hidden) options.renderMarkdown(preview, body.value);
       });
       bodyHeading.append(previewToggle);
-      const preview = el3("div", "markdown-body trick-editor-preview");
+      const preview = el4("div", "markdown-body trick-editor-preview");
       preview.hidden = true;
-      const bodyField = el3("section", "trick-body-field");
+      const bodyField = el4("section", "trick-body-field");
       body.setAttribute("aria-label", "具体内容");
       bodyField.append(bodyHeading, body, preview);
-      const error = el3("p", "form-error");
+      const error = el4("p", "form-error");
       error.hidden = true;
       error.setAttribute("role", "alert");
       const review = context.admin ? recommendationEditor() : null;
@@ -12063,37 +12446,37 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         let touched = draft?.recommendation !== void 0;
         let clearRequested = draft?.recommendation === null;
         const prerequisites = new Set(canonicalPrerequisites(initial?.prerequisiteIds || [], catalog));
-        const section = el3("fieldset", "trick-recommendation-editor");
-        section.append(el3("legend", "", "维护者推荐"));
-        const tier = el3("select");
+        const section = el4("fieldset", "trick-recommendation-editor");
+        section.append(el4("legend", "", "维护者推荐"));
+        const tier = el4("select");
         tier.name = "recommendationTier";
         for (const value of ["", ...trickTiers]) {
-          const choice = el3("option", "", value ? tierLabel(value) : "未评级");
+          const choice = el4("option", "", value ? tierLabel(value) : "未评级");
           choice.value = value;
           tier.append(choice);
         }
         tier.value = initial?.tier || "";
-        const tierHint = el3("p", "trick-tier-hint");
+        const tierHint = el4("p", "trick-tier-hint");
         tierHint.id = "trick-editor-tier-hint";
         tier.setAttribute("aria-describedby", tierHint.id);
-        const tierField = el3("label", "field");
-        tierField.append(el3("span", "", "推荐等级"), tier);
-        const clear = action2("清除推荐", "button subtle trick-recommendation-clear", () => {
+        const tierField = el4("label", "field");
+        tierField.append(el4("span", "", "推荐等级"), tier);
+        const clear = action3("清除推荐", "button subtle trick-recommendation-clear", () => {
           tier.value = "";
           clearRequested = true;
           updateTier();
           tier.focus();
         });
-        const top = el3("div", "trick-recommendation-editor-top");
+        const top = el4("div", "trick-recommendation-editor-top");
         top.append(tierField, clear);
-        const controls2 = el3("div", "trick-recommendation-fields");
-        const reason = el3("input");
+        const controls2 = el4("div", "trick-recommendation-fields");
+        const reason = el4("input");
         reason.name = "recommendationReason";
         reason.type = "text";
         reason.maxLength = maxReasonBytes;
         reason.value = initial?.reason || "";
         reason.required = true;
-        const reasonCount = el3("span", "trick-recommendation-reason-count");
+        const reasonCount = el4("span", "trick-recommendation-reason-count");
         const reasonField = field3("推荐理由", reason);
         reasonField.append(reasonCount);
         function renderReasonCount() {
@@ -12144,28 +12527,28 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         section.append(top, tierHint, controls2);
         return { section, recommendation, validate };
       }
-      const draftNotice = el3("section", "trick-draft-notice");
+      const draftNotice = el4("section", "trick-draft-notice");
       draftNotice.hidden = !draft;
-      draftNotice.append(el3("p", "", staleDraft ? "已恢复本机草稿，但远端版本已更新。请先对照最新内容，再确认使用草稿保存。" : "已恢复本机草稿。关闭编辑会保留输入，仅在发布成功或主动丢弃后清除。"));
-      const acceptLatest = el3("input");
+      draftNotice.append(el4("p", "", staleDraft ? "已恢复本机草稿，但远端版本已更新。请先对照最新内容，再确认使用草稿保存。" : "已恢复本机草稿。关闭编辑会保留输入，仅在发布成功或主动丢弃后清除。"));
+      const acceptLatest = el4("input");
       acceptLatest.type = "checkbox";
       acceptLatest.setAttribute("aria-label", "已核对最新远端，使用草稿保存");
       if (staleDraft && item) {
-        const compare = el3("details"), summary = el3("summary", "", "查看最新远端内容"), latest = el3("pre", "trick-conflict-latest", `${item.title}
+        const compare = el4("details"), summary = el4("summary", "", "查看最新远端内容"), latest = el4("pre", "trick-conflict-latest", `${item.title}
 
 ${item.introduction}
 
 ${item.body}`);
         compare.append(summary);
         if (review) compare.append(renderRecommendation(item.recommendation));
-        const consent = el3("label", "checkbox-field");
-        consent.append(acceptLatest, el3("span", "", "已核对最新远端，使用草稿保存"));
+        const consent = el4("label", "checkbox-field");
+        consent.append(acceptLatest, el4("span", "", "已核对最新远端，使用草稿保存"));
         compare.append(latest);
         draftNotice.append(compare, consent);
       }
-      const controls = el3("div", "trick-form-actions"), cancel = action2("保存草稿并关闭", "button secondary", () => close()), submit = el3("button", "button primary", item ? "保存修改" : "发布 Trick");
+      const controls = el4("div", "trick-form-actions"), cancel = action3("保存草稿并关闭", "button secondary", () => close()), submit = el4("button", "button primary", item ? "保存修改" : "发布 Trick");
       submit.type = "submit";
-      controls.append(action2("丢弃草稿", "button subtle", () => {
+      controls.append(action3("丢弃草稿", "button subtle", () => {
         try {
           localStorage.removeItem(key);
         } catch {
@@ -12258,16 +12641,16 @@ ${item.body}`);
       title.focus();
     }
     function dependencyGraph(item, ids, catalog) {
-      const graph = el3("div", "trick-dependency-graph");
-      const sources2 = el3("ul", "trick-dependency-sources");
+      const graph = el4("div", "trick-dependency-graph");
+      const sources2 = el4("ul", "trick-dependency-sources");
       sources2.setAttribute("aria-label", "前置算法");
-      const target = el3("div", "trick-dependency-target");
-      const counter = el3("span", "trick-dependency-counter");
+      const target = el4("div", "trick-dependency-target");
+      const counter = el4("span", "trick-dependency-counter");
       counter.setAttribute("role", "status");
-      const progress = el3("progress", "trick-dependency-progress");
+      const progress = el4("progress", "trick-dependency-progress");
       progress.max = ids.length;
       progress.setAttribute("aria-label", "已满足的前置算法");
-      target.append(el3("span", "trick-dependency-target-label", "当前 Trick"), el3("strong", "trick-dependency-title", item.title), counter, progress);
+      target.append(el4("span", "trick-dependency-target-label", "当前 Trick"), el4("strong", "trick-dependency-title", item.title), counter, progress);
       function updateProgress() {
         const met = ids.filter((id) => learned.has(id) && catalog.lookup.has(id)).length;
         counter.textContent = met === ids.length ? `前置已满足 ${met} / ${ids.length}` : `已满足 ${met} / ${ids.length}`;
@@ -12276,13 +12659,13 @@ ${item.body}`);
       }
       for (const id of ids) {
         const option2 = catalog.lookup.get(id);
-        const row2 = el3("li", "trick-dependency-source");
-        const node4 = option2 ? el3("label", "trick-dependency-node") : el3("div", "trick-dependency-node trick-prerequisite-unrecognized");
-        const name = el3("span", "trick-dependency-name", option2?.label ?? `未识别算法：${id}`);
-        const state4 = el3("span", "trick-dependency-state");
+        const row2 = el4("li", "trick-dependency-source");
+        const node4 = option2 ? el4("label", "trick-dependency-node") : el4("div", "trick-dependency-node trick-prerequisite-unrecognized");
+        const name = el4("span", "trick-dependency-name", option2?.label ?? `未识别算法：${id}`);
+        const state4 = el4("span", "trick-dependency-state");
         node4.dataset.algorithmId = id;
         if (option2) {
-          const check = el3("input");
+          const check = el4("input");
           check.type = "checkbox";
           check.checked = learned.has(id);
           check.setAttribute("aria-label", `已学：${option2.label}`);
@@ -12302,69 +12685,69 @@ ${item.body}`);
           row2.dataset.state = "unknown";
           state4.textContent = "目录中未找到";
         }
-        const description = el3("span", "trick-dependency-description");
+        const description = el4("span", "trick-dependency-description");
         description.append(name);
         const tags = algorithmTags(option2?.tags);
         if (tags) description.append(tags);
         node4.append(description, state4);
-        const edge = el3("span", "trick-dependency-edge");
+        const edge = el4("span", "trick-dependency-edge");
         edge.setAttribute("aria-hidden", "true");
         row2.append(node4, edge);
         sources2.append(row2);
       }
-      const join = el3("span", "trick-dependency-join");
+      const join = el4("span", "trick-dependency-join");
       join.setAttribute("aria-hidden", "true");
       graph.append(sources2, join, target);
       updateProgress();
       return graph;
     }
     function renderRecommendation(recommendation, item) {
-      const block = el3("section", "trick-recommendation");
+      const block = el4("section", "trick-recommendation");
       block.setAttribute("aria-label", "维护者推荐");
-      const heading = el3("div", "trick-recommendation-heading");
-      heading.append(el3("strong", "", "维护者推荐"));
+      const heading = el4("div", "trick-recommendation-heading");
+      heading.append(el4("strong", "", "维护者推荐"));
       block.append(heading);
       if (!recommendation) {
-        heading.append(el3("span", "trick-recommendation-unrated", "未评级"));
+        heading.append(el4("span", "trick-recommendation-unrated", "未评级"));
         return block;
       }
-      heading.append(tierBadge(recommendation.tier), el3("span", "", trickTierGuide[recommendation.tier].label));
+      heading.append(tierBadge(recommendation.tier), el4("span", "", trickTierGuide[recommendation.tier].label));
       const catalog = getCatalog(), ids = canonicalPrerequisites(recommendation.prerequisiteIds, catalog);
       if (item && ids.length) {
-        const prerequisites = el3("section", "trick-dependency");
+        const prerequisites = el4("section", "trick-dependency");
         prerequisites.setAttribute("aria-label", "前置算法依赖图");
-        prerequisites.append(el3("h3", "", "前置算法"), dependencyGraph(item, ids, catalog));
+        prerequisites.append(el4("h3", "", "前置算法"), dependencyGraph(item, ids, catalog));
         block.append(prerequisites);
       } else {
-        const prerequisites = el3("div", "trick-prerequisites");
-        prerequisites.append(el3("strong", "", "前置算法"));
-        if (!ids.length) prerequisites.append(el3("span", "", "无"));
+        const prerequisites = el4("div", "trick-prerequisites");
+        prerequisites.append(el4("strong", "", "前置算法"));
+        if (!ids.length) prerequisites.append(el4("span", "", "无"));
         for (const id of ids) {
-          const tag = el3("span", "trick-prerequisite", algorithmLabel(id, catalog));
+          const tag = el4("span", "trick-prerequisite", algorithmLabel(id, catalog));
           tag.dataset.algorithmId = id;
           if (!catalog.lookup.has(id)) tag.classList.add("trick-prerequisite-unrecognized");
           prerequisites.append(tag);
         }
         block.append(prerequisites);
       }
-      const reason = el3("p", "trick-recommendation-reason");
-      reason.append(el3("strong", "", "推荐理由"), el3("span", "", recommendation.reason));
+      const reason = el4("p", "trick-recommendation-reason");
+      reason.append(el4("strong", "", "推荐理由"), el4("span", "", recommendation.reason));
       block.append(reason);
       return block;
     }
     function renderDirectory(visible, numbered) {
-      const rows = el3("ul", "tricks-directory");
+      const rows = el4("ul", "tricks-directory");
       visible.forEach(({ item, tags }, index) => {
-        const li = el3("li"), row2 = action2("", "trick-row", () => open2(item));
+        const li = el4("li"), row2 = action3("", "trick-row", () => open2(item));
         row2.dataset.path = item.path;
         const tier = item.recommendation?.tier;
         row2.setAttribute("aria-label", `打开 ${item.title}，作者 ${authorName(item)}${tier ? `，${tierLabel(tier)}` : ""}${tags.length ? `，算法标签：${tags.join("、")}` : ""}`);
-        const titleCell = el3("span", "trick-row-title-cell");
-        const title = el3("span", "trick-row-title", item.title);
+        const titleCell = el4("span", "trick-row-title-cell");
+        const title = el4("span", "trick-row-title", item.title);
         title.title = item.title;
         titleCell.append(title);
         if (tier) titleCell.append(tierBadge(tier));
-        const tagCell = el3("span", "trick-row-prerequisites");
+        const tagCell = el4("span", "trick-row-prerequisites");
         if (tags.length) {
           tagCell.title = tags.join("、");
           const chips = algorithmTags(tags.slice(0, 2));
@@ -12372,13 +12755,13 @@ ${item.body}`);
             chips.classList.add("trick-row-tags");
             tagCell.append(chips);
           }
-          if (tags.length > 2) tagCell.append(el3("span", "trick-row-extra trick-row-extra-wide", `+${tags.length - 2}`));
-          if (tags.length > 1) tagCell.append(el3("span", "trick-row-extra trick-row-extra-narrow", `+${tags.length - 1}`));
+          if (tags.length > 2) tagCell.append(el4("span", "trick-row-extra trick-row-extra-wide", `+${tags.length - 2}`));
+          if (tags.length > 1) tagCell.append(el4("span", "trick-row-extra trick-row-extra-narrow", `+${tags.length - 1}`));
         }
-        const intro = el3("span", "trick-row-intro", item.introduction);
+        const intro = el4("span", "trick-row-intro", item.introduction);
         intro.title = item.introduction;
-        if (numbered) row2.append(el3("span", "trick-row-number", String(index + 1).padStart(2, "0")));
-        row2.append(titleCell, tagCell, author(item), intro, el3("span", "trick-row-arrow", "↗"));
+        if (numbered) row2.append(el4("span", "trick-row-number", String(index + 1).padStart(2, "0")));
+        row2.append(titleCell, tagCell, author(item), intro, el4("span", "trick-row-arrow", "↗"));
         li.append(row2);
         rows.append(li);
       });
@@ -12400,20 +12783,20 @@ ${item.body}`);
       const count3 = host.querySelector(".tricks-count");
       if (count3) count3.textContent = value || filtering ? `${visible.length} / ${all.length} 条` : `${all.length} 条`;
       if (!visible.length) {
-        const empty = el3("div", "tricks-empty");
-        if (filtering && all.length) empty.append(el3("h3", "", "没有符合已学条件的 Trick"), el3("p", "", "可调整已学算法、搜索词，或关闭按已学筛选。"));
-        else if (value) empty.append(el3("h3", "", "没有匹配的 Trick"), el3("p", "", "试试其他关键词或算法标签。"));
+        const empty = el4("div", "tricks-empty");
+        if (filtering && all.length) empty.append(el4("h3", "", "没有符合已学条件的 Trick"), el4("p", "", "可调整已学算法、搜索词，或关闭按已学筛选。"));
+        else if (value) empty.append(el4("h3", "", "没有匹配的 Trick"), el4("p", "", "试试其他关键词或算法标签。"));
         else {
-          empty.append(el3("h3", "", "还没有 Trick"), el3("p", "", "把解题时的一个小观察，整理成队友也能读懂的技巧。"));
-          if (!options.getContext().canCreate) empty.append(el3("p", "", "同步当前资料库，或使用有写入权限的 GitHub 账号发布。"));
+          empty.append(el4("h3", "", "还没有 Trick"), el4("p", "", "把解题时的一个小观察，整理成队友也能读懂的技巧。"));
+          if (!options.getContext().canCreate) empty.append(el4("p", "", "同步当前资料库，或使用有写入权限的 GitHub 账号发布。"));
         }
         list.append(empty);
         return;
       }
-      const head = el3("div", "tricks-columns");
+      const head = el4("div", "tricks-columns");
       head.setAttribute("aria-hidden", "true");
-      if (view === "latest") head.append(el3("span", "trick-column-number", "#"));
-      head.append(el3("span", "trick-column-title", "标题"), el3("span", "trick-column-prerequisites", "前置算法"), el3("span", "trick-column-author", "作者"), el3("span", "trick-column-intro", "简介"), el3("span", "trick-column-arrow"));
+      if (view === "latest") head.append(el4("span", "trick-column-number", "#"));
+      head.append(el4("span", "trick-column-title", "标题"), el4("span", "trick-column-prerequisites", "前置算法"), el4("span", "trick-column-author", "作者"), el4("span", "trick-column-intro", "简介"), el4("span", "trick-column-arrow"));
       list.append(head);
       if (view === "latest") {
         list.append(renderDirectory(visible, true));
@@ -12424,15 +12807,15 @@ ${item.body}`);
       for (const entry2 of visible) groups.get(entry2.item.recommendation?.tier || "unrated")?.push(entry2);
       for (const [tier, rows] of groups) {
         if (!rows.length) continue;
-        const group = el3("section", "trick-rank-group");
+        const group = el4("section", "trick-rank-group");
         group.dataset.tier = tier;
-        const heading = el3("h3", "trick-rank-heading", tier === "unrated" ? "未评级" : tierLabel(tier));
+        const heading = el4("h3", "trick-rank-heading", tier === "unrated" ? "未评级" : tierLabel(tier));
         group.append(heading, renderDirectory(rows, false));
         list.append(group);
       }
     }
     function rankFilters() {
-      const filters = el3("div", "tricks-ranking-filters"), controls = el3("div", "tricks-ranking-actions");
+      const filters = el4("div", "tricks-ranking-filters"), controls = el4("div", "tricks-ranking-actions");
       const catalog = getCatalog();
       const ids = canonicalPrerequisites(Array.from(learned), catalog);
       learned.clear();
@@ -12444,7 +12827,7 @@ ${item.body}`);
         refreshReset();
         renderRows();
       } });
-      const check = el3("input", "tricks-ready-filter");
+      const check = el4("input", "tricks-ready-filter");
       check.type = "checkbox";
       check.checked = readyOnly;
       check.addEventListener("change", () => {
@@ -12452,9 +12835,9 @@ ${item.body}`);
         refreshReset();
         renderRows();
       });
-      const label = el3("label", "tricks-ready-label");
-      label.append(check, el3("span", "", "按已学筛选"));
-      const clear = action2("重置筛选", "button subtle tricks-filter-reset", () => {
+      const label = el4("label", "tricks-ready-label");
+      label.append(check, el4("span", "", "按已学筛选"));
+      const clear = action3("重置筛选", "button subtle tricks-filter-reset", () => {
         learned.clear();
         learnedQuery = "";
         readyOnly = false;
@@ -12484,10 +12867,10 @@ ${item.body}`);
       search = null;
       const item = selected2 ? items().find((row2) => row2.path === selected2) : void 0;
       if (item) {
-        const reader = el3("article", "trick-reader"), top = el3("div", "trick-reader-top");
-        top.append(action2("← 返回 Trick 集", "button subtle trick-back", closeDetail));
+        const reader = el4("article", "trick-reader"), top = el4("div", "trick-reader-top");
+        top.append(action3("← 返回 Trick 集", "button subtle trick-back", closeDetail));
         if (options.isFavorite && options.onToggleFavorite) {
-          const star = action2(options.isFavorite(item) ? "★ 已收藏" : "☆ 收藏", "button secondary trick-favorite", () => {
+          const star = action3(options.isFavorite(item) ? "★ 已收藏" : "☆ 收藏", "button secondary trick-favorite", () => {
             if (options.getBusy()) return;
             void options.onToggleFavorite(item).then(() => {
               star.textContent = options.isFavorite(item) ? "★ 已收藏" : "☆ 收藏";
@@ -12497,24 +12880,55 @@ ${item.body}`);
           star.setAttribute("aria-pressed", String(options.isFavorite(item)));
           top.append(star);
         }
-        const controls = el3("div", "trick-reader-actions");
+        const controls = el4("div", "trick-reader-actions");
         const exportButton = options.exportMarkdownButton?.(item);
         if (exportButton) controls.append(exportButton);
-        if (canEdit(item)) controls.append(action2("编辑", "button secondary trick-edit", () => edit(item)), action2("删除", "button subtle trick-delete", () => showDelete(item)));
+        if (canEdit(item)) controls.append(action3("编辑", "button secondary trick-edit", () => edit(item)), action3("删除", "button subtle trick-delete", () => showDelete(item)));
         if (controls.childElementCount) top.append(controls);
-        const intro = el3("p", "trick-reader-intro", item.introduction), body = el3("div", "markdown-body trick-content");
+        const intro = el4("p", "trick-reader-intro", item.introduction), body = el4("div", "markdown-body trick-content");
         options.renderMarkdown(body, item.body, true);
-        reader.append(top, el3("h2", "trick-reader-title", item.title), author(item), intro, renderRecommendation(item.recommendation, item), body);
+        let problemListSha = item.problemList?.sha ?? null;
+        const problemContext = context;
+        const problems = renderTrickProblemList({
+          publicProblems: item.problemList?.problems ?? [],
+          localProblems: options.getLocalProblems(item),
+          canManagePublic: canEdit(item) && !!options.savePublicProblems,
+          preferredScope: problemScope,
+          onScopeChange: (value) => {
+            problemScope = value;
+          },
+          renderProblem: options.renderProblem,
+          errorMessage: options.errorMessage,
+          saveLocal: async (entries) => {
+            if (!sameContext(problemContext, options.getContext())) throw new Error("账号或资料库已变化，请重新打开题单");
+            await options.saveLocalProblems(item, entries);
+          },
+          savePublic: async (entries) => {
+            const save = options.savePublicProblems;
+            if (!save || !sameContext(problemContext, options.getContext()) || !canEdit(item)) throw new Error("账号、资料库或题单编辑权限已变化");
+            if (options.getBusy()) throw new Error("请等待当前操作完成");
+            options.setBusy(true);
+            try {
+              const saved = await save({ path: item.path, trickSha: item.sha, sha: problemListSha, problems: entries, repo: problemContext.repo, sourceKey: problemContext.sourceKey });
+              if (!sameContext(problemContext, options.getContext()) || !saved.problemList) throw new Error("请重新同步后查看公共题单");
+              problemListSha = saved.problemList.sha;
+              options.setItems(options.getItems().map((row2) => row2.path === saved.path && row2.sourceKey === saved.sourceKey ? saved : row2));
+            } finally {
+              options.setBusy(false);
+            }
+          }
+        });
+        reader.append(top, el4("h2", "trick-reader-title", item.title), author(item), intro, renderRecommendation(item.recommendation, item), body, problems);
         host.append(reader);
         return;
       }
       selected2 = null;
-      const toolbar = el3("div", "tricks-toolbar");
-      const segments = el3("div", "tricks-view-controls");
+      const toolbar = el4("div", "tricks-toolbar");
+      const segments = el4("div", "tricks-view-controls");
       segments.setAttribute("role", "group");
       segments.setAttribute("aria-label", "Trick 视图");
       for (const [mode, label2] of [["latest", "最近更新"], ["ranking", "等级排行"]]) {
-        const button10 = action2(label2, `tricks-view-${mode}`, () => {
+        const button10 = action3(label2, `tricks-view-${mode}`, () => {
           if (mode === view) return;
           view = mode;
           render7();
@@ -12523,9 +12937,9 @@ ${item.body}`);
         button10.setAttribute("aria-pressed", String(mode === view));
         segments.append(button10);
       }
-      const label = el3("label", "tricks-search");
-      label.append(el3("span", "", "⌕"));
-      search = el3("input");
+      const label = el4("label", "tricks-search");
+      label.append(el4("span", "", "⌕"));
+      search = el4("input");
       search.type = "search";
       search.placeholder = "搜索标题、作者、简介或标签";
       search.setAttribute("aria-label", "搜索 Trick");
@@ -12535,8 +12949,8 @@ ${item.body}`);
         renderRows();
       });
       label.append(search);
-      toolbar.append(segments, label, el3("span", "tricks-count"));
-      if (context.canCreate) toolbar.append(action2("＋ 新增 Trick", "button primary trick-create", () => edit()));
+      toolbar.append(segments, label, el4("span", "tricks-count"));
+      if (context.canCreate) toolbar.append(action3("＋ 新增 Trick", "button primary trick-create", () => edit()));
       host.append(toolbar);
       if (view === "ranking") {
         const guide = renderTierGuide();
@@ -12546,7 +12960,7 @@ ${item.body}`);
         });
         host.append(rankFilters(), guide);
       }
-      list = el3("div", `tricks-list tricks-list-${view}`);
+      list = el4("div", `tricks-list tricks-list-${view}`);
       host.append(list);
       renderRows();
     }
@@ -12555,14 +12969,14 @@ ${item.body}`);
 
   // src/renderer/favorites/workspace.ts
   var labels = { solution: "题解", trick: "Trick", algorithm: "算法笔记" };
-  function el4(tag, cls = "", text3) {
+  function el5(tag, cls = "", text3) {
     const n = document.createElement(tag);
     n.className = cls;
     if (text3 !== void 0) n.textContent = text3;
     return n;
   }
   function button9(label, cls, run) {
-    const n = el4("button", cls, label);
+    const n = el5("button", cls, label);
     n.type = "button";
     n.addEventListener("click", run);
     return n;
@@ -12602,12 +13016,12 @@ ${item.body}`);
       const entries = options.getEntries();
       const entry2 = selected2 ? entries.find((e) => e.key === selected2) : void 0;
       if (entry2) {
-        const article = el4("article", "favorite-reader"), top = el4("div", "favorite-reader-top");
+        const article = el5("article", "favorite-reader"), top = el5("div", "favorite-reader-top");
         top.append(button9("← 返回个人收藏", "button secondary favorite-back", back));
         article.append(top);
         host.append(article);
         if (entry2.type === "solution") {
-          const mount = el4("section", "favorite-solution-reader");
+          const mount = el5("section", "favorite-solution-reader");
           article.append(mount);
           options.renderSolution(entry2.record, mount);
           return;
@@ -12624,20 +13038,20 @@ ${item.body}`);
         if (exportButton) top.append(exportButton);
         const actions = entry2.type === "algorithm" ? options.noteActions(entry2.record) : null;
         if (actions) top.append(actions);
-        article.append(el4("span", "favorite-kind", labels[entry2.type]), el4("h2", "favorite-reader-title", entry2.record.title || "未命名内容"), el4("p", "favorite-reader-meta", `${options.authorName(entry2.record.author)} · ${options.date(entry2.record.updatedAt)}`));
-        if (typeof entry2.record.introduction === "string") article.append(el4("p", "favorite-reader-intro", entry2.record.introduction));
-        const body = el4("div", "markdown-body favorite-body");
+        article.append(el5("span", "favorite-kind", labels[entry2.type]), el5("h2", "favorite-reader-title", entry2.record.title || "未命名内容"), el5("p", "favorite-reader-meta", `${options.authorName(entry2.record.author)} · ${options.date(entry2.record.updatedAt)}`));
+        if (typeof entry2.record.introduction === "string") article.append(el5("p", "favorite-reader-intro", entry2.record.introduction));
+        const body = el5("div", "markdown-body favorite-body");
         options.renderMarkdown(body, entry2.record.body, true);
         article.append(body);
         return;
       }
       selected2 = null;
-      const tools = el4("div", "favorites-tools"), search = el4("input", "favorites-search");
+      const tools = el5("div", "favorites-tools"), search = el5("input", "favorites-search");
       search.type = "search";
       search.placeholder = "搜索标题、作者、标签或简介";
       search.setAttribute("aria-label", "搜索个人收藏");
       search.value = query;
-      const tabs = el4("div", "favorites-types");
+      const tabs = el5("div", "favorites-types");
       tabs.setAttribute("role", "group");
       tabs.setAttribute("aria-label", "收藏类型");
       const counts = /* @__PURE__ */ new Map([["all", entries.length]]);
@@ -12653,29 +13067,29 @@ ${item.body}`);
       }
       tools.append(search, tabs);
       host.append(tools);
-      const list = el4("div", "favorites-list");
+      const list = el5("div", "favorites-list");
       host.append(list);
       function rows() {
         list.replaceChildren();
         const needle = query.toLocaleLowerCase().trim();
         const visible = entries.filter((e) => (type === "all" || e.type === type) && `${e.record.title || ""} ${options.authorName(e.record.author)} ${(e.record.tags || []).join(" ")} ${String(e.record.introduction || "")}`.toLocaleLowerCase().includes(needle));
-        const count3 = el4("div", "favorites-result-count", `${visible.length} 条收藏`);
+        const count3 = el5("div", "favorites-result-count", `${visible.length} 条收藏`);
         list.append(count3);
         if (!visible.length) {
-          const empty = el4("div", "favorites-empty");
-          empty.append(el4("h3", "", entries.length ? "没有匹配的收藏" : "收藏值得再读的内容"), el4("p", "", entries.length ? "换一个关键词或内容类型试试。" : "在题解、Trick 或算法笔记阅读页点击「收藏」，便可在这里统一查看。"));
+          const empty = el5("div", "favorites-empty");
+          empty.append(el5("h3", "", entries.length ? "没有匹配的收藏" : "收藏值得再读的内容"), el5("p", "", entries.length ? "换一个关键词或内容类型试试。" : "在题解、Trick 或算法笔记阅读页点击「收藏」，便可在这里统一查看。"));
           list.append(empty);
           return;
         }
-        const heading = el4("div", "favorites-columns");
-        ["类型", "标题", "作者", "更新"].forEach((t) => heading.append(el4("span", "", t)));
+        const heading = el5("div", "favorites-columns");
+        ["类型", "标题", "作者", "更新"].forEach((t) => heading.append(el5("span", "", t)));
         heading.setAttribute("aria-hidden", "true");
         list.append(heading);
-        const ul = el4("ul", "favorites-directory");
+        const ul = el5("ul", "favorites-directory");
         for (const e of visible) {
-          const li = el4("li", "favorite-row"), read = button9("", "favorite-open", () => open2(e));
+          const li = el5("li", "favorite-row"), read = button9("", "favorite-open", () => open2(e));
           read.dataset.key = e.key;
-          read.append(el4("span", "favorite-kind", labels[e.type]), el4("span", "favorite-title", e.record.title || "未命名内容"), el4("span", "favorite-author", options.authorName(e.record.author)), el4("time", "favorite-updated", options.date(e.record.updatedAt)));
+          read.append(el5("span", "favorite-kind", labels[e.type]), el5("span", "favorite-title", e.record.title || "未命名内容"), el5("span", "favorite-author", options.authorName(e.record.author)), el5("time", "favorite-updated", options.date(e.record.updatedAt)));
           const remove = button9("★", "favorite-remove", () => {
             void options.toggle(e.record).then(render7).catch((error) => options.toast(options.errorMessage(error)));
           });
@@ -12759,10 +13173,10 @@ ${item.body}`);
       children.filter(Boolean).forEach((child) => parent.append(child));
       return parent;
     }
-    function button10(label, className, action3) {
+    function button10(label, className, action4) {
       const node4 = element5("button", className, label);
       node4.type = "button";
-      node4.addEventListener("click", action3);
+      node4.addEventListener("click", action4);
       return node4;
     }
     function toast(message) {
@@ -13259,6 +13673,51 @@ ${item.body}`);
       trickAlgorithmOptions = entries;
       return entries;
     }
+    function localTrickListKey(item) {
+      return JSON.stringify([item.sourceKey, accountId(), item.path]);
+    }
+    function localTrickProblems(item) {
+      try {
+        return validateTrickProblems(s.local.trickProblemLists?.[localTrickListKey(item)] ?? []);
+      } catch {
+        return [];
+      }
+    }
+    async function saveLocalTrickProblems(item, entries) {
+      if (s.busy || item.sourceKey !== repoSource()) throw new Error("请等待当前操作完成，或重新打开题单");
+      const problems = validateTrickProblems(entries);
+      const local = s.local, previous = local.trickProblemLists, next = { ...previous }, key2 = localTrickListKey(item);
+      if (problems.length) next[key2] = problems;
+      else delete next[key2];
+      setBusy(true);
+      local.trickProblemLists = next;
+      try {
+        await persistLocal();
+      } catch (error) {
+        local.trickProblemLists = previous;
+        throw error;
+      } finally {
+        setBusy(false);
+      }
+    }
+    function renderTrickProblem(problem, scope2) {
+      const identity2 = trickProblemKey(problem.url);
+      const candidates = scope2 === "local" ? records() : s.records.filter((record2) => record2.kind === "document" && sameRepo(record2));
+      const match2 = candidates.find((record2) => {
+        if (record2.kind !== "document" && record2.kind !== "local") return false;
+        try {
+          return trickProblemKey(record2.problemUrl || record2.url) === identity2;
+        } catch {
+          return false;
+        }
+      });
+      const parsed = new URL(problem.url);
+      const prefix = /^([a-z]+):(?!\/\/)(.+)$/.exec(identity2);
+      const host = parsed.hostname.replace(/^www\./, "");
+      const platforms2 = { cf: "CF", gym: "CF", lg: "LG", at: "AT", "ac.nowcoder.com": "NC", "leetcode.cn": "LC", "leetcode.com": "LC", "loj.ac": "LibreOJ" };
+      const platform = prefix ? platforms2[prefix[1]] : Object.hasOwn(platforms2, host) ? platforms2[host] : host;
+      return reader.renderLinkedProblem({ ...match2, title: problem.title, platform: match2?.platform || platform, pid: match2?.pid || prefix?.[2] }, problem.url);
+    }
     const tricks = createTrickWorkspace({
       getAlgorithms: trickAlgorithms,
       host: $("#section-placeholder"),
@@ -13278,6 +13737,10 @@ ${item.body}`);
         if (!bridge3) throw new Error("请在桌面客户端登录后删除 Trick");
         return bridge3.deleteTrick(input2);
       },
+      getLocalProblems: localTrickProblems,
+      saveLocalProblems: saveLocalTrickProblems,
+      savePublicProblems: bridge3?.saveTrickProblemList?.bind(bridge3),
+      renderProblem: renderTrickProblem,
       renderMarkdown,
       exportMarkdownButton,
       toast,

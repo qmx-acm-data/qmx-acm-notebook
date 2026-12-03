@@ -3,6 +3,7 @@ import type { BrowserWindow as ElectronWindow, SaveDialogOptions } from 'electro
 import type { Auth } from '../auth/auth.cjs';
 import type { AuthTicket } from '../../shared/models/auth.js';
 import type { SourceScope } from '../../shared/models/bootstrap.js';
+import type { Trick } from '../../shared/models/trick.js';
 import type { AppArguments, BoundaryModule, CacheView, FailureView, LocalView, MainAccount } from './contracts.js';
 const { app, BrowserWindow, ipcMain, shell, safeStorage, net, dialog } = (require('electron') as typeof import('electron'));
 import fs = require('node:fs');
@@ -613,19 +614,23 @@ function setup() {
     }
     return result;
   }));
-  handle('saveTrick', data => writeOperation(async () => {
-    requireWritableSource();
-    const scope = sourceScope(), generation = loginGeneration;
-    const result = await client().saveTrick(data);
-    ensureSource(scope.sourceKey, generation);
-    const saved = cachedTrick(result, scope);
-    if (!saved) throw new Error('Trick写入结果无效，请先同步核实');
-    const old = read('cache.json', {}) as CacheView, c = repoCache(old, scope.repo, scope.serverUrl);
-    const tricks = cachedTricks(c.tricks, scope).filter(trick => trick.path !== saved.path);
-    tricks.push(saved);
-    saveRepoCache(old, { ...(c.repo === scope.repo ? c : {}), repo: scope.repo, tricks }, scope);
-    return saved;
-  }));
+  function writeTrick(operation: () => Promise<Trick>, requireProblemList = false) {
+    return writeOperation(async () => {
+      requireWritableSource();
+      const scope = sourceScope(), generation = loginGeneration;
+      const result = await operation();
+      ensureSource(scope.sourceKey, generation);
+      const saved = cachedTrick(result, scope);
+      if (!saved || (requireProblemList && !saved.problemList)) throw new Error('Trick写入结果无效，请先同步核实');
+      const old = read('cache.json', {}) as CacheView, c = repoCache(old, scope.repo, scope.serverUrl);
+      const tricks = cachedTricks(c.tricks, scope).filter(trick => trick.path !== saved.path);
+      tricks.push(saved);
+      saveRepoCache(old, { ...(c.repo === scope.repo ? c : {}), repo: scope.repo, tricks }, scope);
+      return saved;
+    });
+  }
+  handle('saveTrick', data => writeTrick(() => client().saveTrick(data)));
+  handle('saveTrickProblemList', data => writeTrick(() => client().saveTrickProblemList(data), true));
   handle('deleteTrick', data => writeOperation(async () => {
     requireWritableSource();
     const scope = sourceScope(), generation = loginGeneration;

@@ -134,6 +134,7 @@ export interface AppArguments {
   clearClistCredentials: [];
   getClistStatus: [];
   saveTrick: [record: unknown];
+  saveTrickProblemList: [input: unknown];
   deleteTrick: [record: unknown];
   saveDocument: [record: RecordView];
   saveAlgorithmNote: [record: RecordView];

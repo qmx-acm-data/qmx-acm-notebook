@@ -26,6 +26,7 @@ export interface AppDraft extends Record<string, unknown> {
 export interface AppLocal {
   records: AppRecord[]; favorites: unknown[]; mastery: Record<string, string>;
   draft: Record<string, AppDraft>; learningPaths?: Record<string, import('./learning-path').LearningPathProgress>;
+  trickProblemLists?: Record<string, unknown>;
 }
 export interface AppEditor { source: string; ownerId: string | null; clientId: unknown; record: AppRecord | null; sourceProblemId?: string; sourceProblemRepo?: string }
 export interface AppTagCatalog { categories: { id: string; name: string; tags?: { name: unknown }[] }[]; [key: string]: unknown }

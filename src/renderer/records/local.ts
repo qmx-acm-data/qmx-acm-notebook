@@ -25,7 +25,9 @@ export function createNormalizer(uuid: () => string): (local: unknown) => Normal
       favorites: Array.isArray(raw?.favorites) ? raw.favorites : [],
       mastery: raw?.mastery && typeof raw.mastery === 'object' ? raw.mastery : {},
       draft: raw?.draft && typeof raw.draft === 'object' ? raw.draft : {},
-      learningPaths: raw?.learningPaths && typeof raw.learningPaths === 'object' && !Array.isArray(raw.learningPaths) ? raw.learningPaths : {}
+      learningPaths: raw?.learningPaths && typeof raw.learningPaths === 'object' && !Array.isArray(raw.learningPaths) ? raw.learningPaths : {},
+      ...(raw?.trickProblemLists && typeof raw.trickProblemLists === 'object' && !Array.isArray(raw.trickProblemLists)
+        ? { trickProblemLists: raw.trickProblemLists as Record<string, unknown> } : {})
     };
   };
 }

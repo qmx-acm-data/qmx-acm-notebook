@@ -210,7 +210,7 @@ body:is(.sidebar-open,.sidebar-pinned) .sidebar-rail .rail-nav-item,body:is(.sid
 .markdown-body{min-width:0;max-width:100%;tab-size:4}
 .markdown-mermaid-renderer{position:fixed;inset:auto auto 100% 100%;width:900px;height:600px;border:0;pointer-events:none}
 .markdown-mermaid{margin:1em 0;max-width:100%;min-width:0}
-.markdown-mermaid-preview{padding:12px;background:#f8f9fb;border:1px solid var(--line);border-radius:7px;overflow-x:auto}
+.markdown-mermaid-preview{padding:12px;background:transparent;border:1px solid var(--line);border-radius:7px;overflow-x:auto}
 .markdown-mermaid-preview .markdown-mermaid-image{display:block;max-width:max(100%,520px);height:auto;margin:0 auto}
 .markdown-mermaid summary,.markdown-mermaid-error{color:var(--muted);font-size:.86em}
 .markdown-mermaid summary{cursor:pointer;margin-top:.4em}

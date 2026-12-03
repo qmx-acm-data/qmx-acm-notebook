@@ -61,6 +61,7 @@ declare function require(name: 'electron'): import('../../types/electron-preload
     exportMarkdown: (...args) => ipcRenderer.invoke('exportMarkdown', ...args),
     saveDocument: (...args) => ipcRenderer.invoke('saveDocument', ...args),
     saveTrick: (...args) => ipcRenderer.invoke('saveTrick', ...args),
+    saveTrickProblemList: (...args) => ipcRenderer.invoke('saveTrickProblemList', ...args),
     deleteTrick: (...args) => ipcRenderer.invoke('deleteTrick', ...args),
     saveAlgorithmTopic: (...args) => ipcRenderer.invoke('saveAlgorithmTopic', ...args),
     updateAlgorithmTopic: (...args) => ipcRenderer.invoke('updateAlgorithmTopic', ...args),
