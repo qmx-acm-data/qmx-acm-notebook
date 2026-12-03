@@ -4,7 +4,7 @@ import type { ClistSharedCacheStatus, ClistSharedCacheResult } from '../models/c
 import type { LibrarySyncState } from '../models/library-sync';
 import type { DifficultyBackfillState } from '../models/difficulty-backfill';
 import type { DailyDrawFilters, DailyDrawResult, DailyTagCatalog, LibrarySyncResult } from '../models/daily-problem';
-import type { Trick, SaveTrickInput, DeleteTrickInput, DeletedTrick } from '../models/trick';
+import type { Trick, SaveTrickInput, SaveTrickProblemListInput, DeleteTrickInput, DeletedTrick } from '../models/trick';
 import type { LearningCurriculumDocument, SaveLearningCurriculumInput } from '../models/learning-curriculum';
 import type { LearningGateContent, SaveLearningGateInput } from '../models/learning-content';
 import type { AlgorithmNodeContent, SaveAlgorithmNodeContentInput } from '../models/algorithm-node-content';
@@ -81,6 +81,7 @@ export interface ServiceMethods {
   saveDocument(record: DocumentWriteInput): Promise<SavedDocument>;
   exportMarkdown(input: { filename: string; body: string }): Promise<boolean>;
   saveTrick(input: SaveTrickInput): Promise<Trick>;
+  saveTrickProblemList(input: SaveTrickProblemListInput): Promise<Trick>;
   deleteTrick(input: DeleteTrickInput): Promise<DeletedTrick>;
   saveAlgorithmTopic(data: AlgorithmTopicInput): Promise<AlgorithmTopic>;
   updateAlgorithmTopic(data: UpdateAlgorithmTopicInput): Promise<UpdatedAlgorithmTopic>;

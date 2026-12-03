@@ -23,6 +23,7 @@ import { createLibraryReader } from '../library/reader.js';
 import { createSettings } from '../account/settings.js';
 import { createAlgorithmWorkspace } from '../algorithms/workspace.js';
 import { createTrickWorkspace, type TrickAlgorithmOption } from '../tricks/workspace.js';
+import { trickProblemKey, validateTrickProblems, type Trick, type TrickProblem } from '../../shared/models/trick.js';
 import { isAlgorithmLeaf } from '../../shared/algorithm-leaf.js';
 import { createFavoritesWorkspace } from '../favorites/workspace.js';
 import { favoriteKey, contentType, contentIdentity, legacyFavorite } from '../favorites/model.js';
@@ -362,6 +363,38 @@ import type { FavoriteEntry } from '../favorites/model.js';
     trickAlgorithmOptions = entries;
     return entries;
   }
+  function localTrickListKey(item: Trick): string { return JSON.stringify([item.sourceKey, accountId(), item.path]); }
+  function localTrickProblems(item: Trick): TrickProblem[] {
+    try { return validateTrickProblems(s.local.trickProblemLists?.[localTrickListKey(item)] ?? []); }
+    catch { return []; }
+  }
+  async function saveLocalTrickProblems(item: Trick, entries: TrickProblem[]): Promise<void> {
+    if (s.busy || item.sourceKey !== repoSource()) throw new Error('请等待当前操作完成，或重新打开题单');
+    const problems = validateTrickProblems(entries);
+    const local = s.local, previous = local.trickProblemLists, next = { ...previous }, key = localTrickListKey(item);
+    if (problems.length) next[key] = problems;
+    else delete next[key];
+    setBusy(true);
+    local.trickProblemLists = next;
+    try { await persistLocal(); }
+    catch (error) { local.trickProblemLists = previous; throw error; }
+    finally { setBusy(false); }
+  }
+  function renderTrickProblem(problem: TrickProblem, scope: 'public' | 'local'): HTMLElement {
+    const identity = trickProblemKey(problem.url);
+    const candidates = scope === 'local' ? records() : s.records.filter(record => record.kind === 'document' && sameRepo(record));
+    const match = candidates.find(record => {
+      if (record.kind !== 'document' && record.kind !== 'local') return false;
+      try { return trickProblemKey(record.problemUrl || record.url) === identity; }
+      catch { return false; }
+    });
+    const parsed = new URL(problem.url);
+    const prefix = /^([a-z]+):(?!\/\/)(.+)$/.exec(identity);
+    const host = parsed.hostname.replace(/^www\./, '');
+    const platforms: Record<string, string> = { cf: 'CF', gym: 'CF', lg: 'LG', at: 'AT', 'ac.nowcoder.com': 'NC', 'leetcode.cn': 'LC', 'leetcode.com': 'LC', 'loj.ac': 'LibreOJ' };
+    const platform = prefix ? platforms[prefix[1]] : Object.hasOwn(platforms, host) ? platforms[host] : host;
+    return reader.renderLinkedProblem({ ...match, title: problem.title, platform: match?.platform || platform, pid: match?.pid || prefix?.[2] }, problem.url);
+  }
   const tricks = createTrickWorkspace({
     getAlgorithms: trickAlgorithms,
     host: $('#section-placeholder')!, getItems: () => s.tricks || [], setItems: value => { s.tricks = value; updateNavigationCounts(); },
@@ -369,6 +402,8 @@ import type { FavoriteEntry } from '../favorites/model.js';
     getBusy: () => s.busy, setBusy,
     save: async input => { if (!bridge) throw new Error('请在桌面客户端登录后发布 Trick'); return bridge.saveTrick(input); },
     remove: async input => { if (!bridge) throw new Error('请在桌面客户端登录后删除 Trick'); return bridge.deleteTrick(input); },
+    getLocalProblems: localTrickProblems, saveLocalProblems: saveLocalTrickProblems,
+    savePublicProblems: bridge?.saveTrickProblemList?.bind(bridge), renderProblem: renderTrickProblem,
     renderMarkdown, exportMarkdownButton, toast, errorMessage,
     isFavorite: item => favorite({ ...item }), onToggleFavorite: item => toggleFavorite({ ...item })
   });

@@ -57,6 +57,7 @@ export interface LibraryReaderController {
   renderFocusedDetail(): boolean;
   renderLibrary(items: import('./app').AppRecord[]): void;
   renderDetail(record: import('./app').AppRecord, destination?: HTMLElement): void;
+  renderLinkedProblem(record: import('./app').AppRecord, url: string): HTMLElement;
   loadComments(record: import('./app').AppRecord, container: HTMLElement): Promise<void>;
   changeLocal(change: () => void): Promise<void>;
 }

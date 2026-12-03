@@ -56,6 +56,26 @@ async function check(browser, url, width) {
     await figure.locator('summary').click();
     assert.equal((await figure.locator('pre code').textContent()).trim(), diagram);
     await reader.locator('.markdown-mermaid-error').waitFor();
+    const preview = figure.locator('.markdown-mermaid-preview');
+    assert.equal(await preview.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
+    const lightSource = await image.getAttribute('src');
+    await page.evaluate(() => { document.body.dataset.theme = 'dark'; });
+    const darkImage = figure.locator('img[data-diagram-theme="dark"]');
+    await darkImage.waitFor();
+    const darkSource = await darkImage.getAttribute('src');
+    const normalizeSvg = src => decodeURIComponent(src).replace(/qmx-diagram-\d+/g, 'qmx-diagram');
+    assert.notEqual(normalizeSvg(darkSource), normalizeSvg(lightSource), 'dark SVG uses a different palette');
+    assert.equal(await preview.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
+    assert.notEqual(await figure.locator('details').getAttribute('open'), null, 'expanded source stays open');
+    if (width > 390 && process.env.QMX_MERMAID_DARK_SCREENSHOT) {
+      await figure.locator('summary').click();
+      await figure.screenshot({ path: process.env.QMX_MERMAID_DARK_SCREENSHOT });
+      await figure.locator('summary').click();
+    }
+    await page.evaluate(() => { document.body.dataset.theme = 'light'; });
+    const lightImage = figure.locator('img[data-diagram-theme="light"]');
+    await lightImage.waitFor();
+    assert.equal(normalizeSvg(await lightImage.getAttribute('src')), normalizeSvg(lightSource));
     assert.equal((await reader.locator('pre code.language-mermaid').last().textContent()).trim(), invalid);
     assert.match(await reader.locator('pre code.language-cpp').textContent(), /int main/);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));

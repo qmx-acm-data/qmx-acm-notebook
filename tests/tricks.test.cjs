@@ -7,7 +7,14 @@ const YAML = require('yaml');
 const { GitHub, parseTrick, cachedTrick, validateTrickPath, repositoryKey } = require(appPath('electron/github.cjs'));
 const { TOPICS_PATH } = require(appPath('electron/algorithm-topics.cjs'));
 const UUID = '55c710aa-e083-4b14-94fe-a3a825d17f70', NAME = `tricks/${UUID}.md`;
+const LIST_NAME = `tricks/problem-lists/${UUID}.json`;
 const scope = { repo: 'team/notebook', serverUrl: '', sourceKey: 'https://api.github.com|team/notebook' };
+const problems = [
+ { url: 'https://codeforces.com/problemset/problem/1872/A', title: 'Two Vessels' },
+ { url: 'https://www.luogu.com.cn/problem/P1089', title: '津津的储蓄计划' },
+];
+const listInput = (extra = {}) => ({ ...scope, path: NAME, trickSha: 'old-sha-0', sha: null, problems, ...extra });
+const listText = (entries = problems) => JSON.stringify({ schema: 1, problems: entries });
 const builtinLeaf = 'algorithm-二分查找', builtinAlias = 'xcpc-dsu-on-tree-1', canonicalAlias = 'xcpc-树的启发式合并-1';
 const customLeaf = 'custom-55c710aa-e083-4b14-94fe-a3a825d17f71', customDirectory = 'custom-55c710aa-e083-4b14-94fe-a3a825d17f72';
 const recommendation = (extra = {}) => ({ tier: 'S', prerequisiteIds: [builtinLeaf, customLeaf], reason: 'Shows the invariant clearly.', ...extra });
@@ -18,7 +25,7 @@ const directory = JSON.stringify({ schema: 1, topics: [
 const directoryRequests = h => h.calls.filter(call => call.pathname.endsWith(`/contents/${TOPICS_PATH}`));
 const input = (extra = {}) => ({ ...scope, clientId: UUID, title: 'Binary boundary', introduction: 'A short public introduction', body: '# Content\n\n```cpp\nreturn 42;\n```', ...extra });
 const text = (extra = {}, body = '# Original body') => `---\n${YAML.stringify({ schema: 1, kind: 'trick', title: 'Original title', introduction: 'Original intro', authorId: 42, author: 'alice', updatedAt: '2026-11-21T00:00:00Z', ...extra })}---\n${body}`;
-function fixture({ files = {}, userId = 42, login = 'alice', permissions = { push: true, admin: false }, token = 'FAKE_TEST_TOKEN', serverUrl = '', failWrite = 0, noSha = false, networkWrite = false, paginated = false } = {}) {
+function fixture({ files = {}, userId = 42, login = 'alice', permissions = { push: true, admin: false }, token = 'FAKE_TEST_TOKEN', serverUrl = '', failWrite = 0, noSha = false, networkWrite = false, paginated = false, beforeWrite } = {}) {
  const data = new Map(Object.entries(files).map(([name, value], index) => [name, { text: value, sha: `old-sha-${index}` }]));
  const calls = [], writes = [];
  const fetcher = async (url, options = {}) => {
@@ -33,6 +40,8 @@ function fixture({ files = {}, userId = 42, login = 'alice', permissions = { pus
     const payload = JSON.parse(options.body); writes.push({ name, method: options.method, ...payload });
     if (networkWrite) throw Error('offline');
     if (failWrite) return reply({ message: 'conflict' }, failWrite);
+    beforeWrite?.(name, data);
+    if (payload.sha !== data.get(name)?.sha) return reply({ message: 'conflict' }, 409);
     if (options.method === 'DELETE') { data.delete(name); return reply({}); }
     const sha = `saved-sha-${writes.length}`; data.set(name, { text: Buffer.from(payload.content, 'base64').toString('utf8'), sha });
     return reply(noSha ? {} : { content: { sha } });
@@ -229,13 +238,126 @@ test('sync separates tricks from solutions, validates immutable/cached bytes, an
 
 test('Gitea anonymously reads paginated public tricks and rejects all writes', async () => {
  const next = `tricks/55c710aa-e083-4b14-94fe-a3a825d17f71.md`;
- const h = fixture({ serverUrl: 'https://git.example/team', token: 'MUST_NOT_LEAK', paginated: true, files: { [NAME]: text(), [next]: text() } });
+ const h = fixture({ serverUrl: 'https://git.example/team', token: 'MUST_NOT_LEAK', paginated: true, files: { [NAME]: text(), [next]: text(), [LIST_NAME]: listText() } });
  const snapshot = await h.gh.sync(); assert.equal(snapshot.tricks.length, 2);
  assert.equal(snapshot.tricks[0].sourceKey, repositoryKey(scope.repo, 'https://git.example/team'));
+ assert.deepEqual(snapshot.tricks[0].problemList, { sha: 'old-sha-2', problems });
+ assert.equal(Object.hasOwn(snapshot.tricks[1], 'problemList'), false);
  assert.ok(h.calls.every(call => !('Authorization' in call.options.headers)));
  await assert.rejects(h.gh.saveTrick({ title: 'x', introduction: 'intro', body: 'y' }), /登录|Gitea/);
  await assert.rejects(h.gh.deleteTrick({ path: NAME, sha: 'old-sha-0' }), /登录|Gitea/);
  assert.equal(h.writes.length, 0);
+});
+
+test('practice lists use one versioned JSON write and preserve the Markdown and recommendation', async () => {
+ const review = recommendation(), original = text({ recommendation: review });
+ const h = fixture({ files: { [NAME]: original } });
+ const saved = await h.gh.saveTrickProblemList(listInput({
+  recommendation: null, body: 'forged', problems: [{ ...problems[0], title: ' Two Vessels ', privateStatus: 'solved' }, problems[1]],
+ }));
+ assert.deepEqual(saved, { ...parseTrick(NAME, original, 'old-sha-0', scope), problemList: { sha: 'saved-sha-1', problems } });
+ assert.deepEqual(JSON.parse(h.data.get(LIST_NAME).text), { schema: 1, problems });
+ assert.deepEqual(h.writes.map(({ name, method, branch, sha }) => ({ name, method, branch, sha })), [{ name: LIST_NAME, method: 'PUT', branch: 'main', sha: undefined }]);
+ assert.equal(h.data.get(NAME).text, original);
+ await assert.rejects(h.gh.saveTrickProblemList(listInput()), /题单SHA冲突/);
+ const edited = await h.gh.saveTrick(input({ path: NAME, sha: saved.sha, problemList: null }));
+ assert.deepEqual(edited.problemList, saved.problemList);
+ assert.deepEqual(edited.recommendation, review);
+ assert.deepEqual(await h.gh.saveTrick(input({ path: NAME, sha: edited.sha })), edited);
+ assert.deepEqual(h.writes.map(write => write.name), [LIST_NAME, NAME]);
+ const cleared = await h.gh.saveTrickProblemList(listInput({ trickSha: edited.sha, sha: saved.problemList.sha, problems: [] }));
+ assert.deepEqual(JSON.parse(h.data.get(LIST_NAME).text), { schema: 1, problems: [] });
+ assert.deepEqual(cleared, { ...edited, problemList: { sha: 'saved-sha-3', problems: [] } });
+ assert.equal(h.writes.at(-1).sha, saved.problemList.sha);
+ await h.gh.deleteTrick({ ...scope, path: NAME, sha: cleared.sha });
+ assert.deepEqual(h.writes.map(write => write.name), [LIST_NAME, NAME, LIST_NAME, NAME]);
+ assert.equal(h.data.has(LIST_NAME), true);
+ assert.deepEqual((await h.gh.sync()).tricks, []);
+ const empty = fixture({ files: { [NAME]: original } });
+ assert.deepEqual((await empty.gh.saveTrickProblemList(listInput({ problems: [] }))).problemList.problems, []);
+ assert.deepEqual(JSON.parse(empty.data.get(LIST_NAME).text), { schema: 1, problems: [] });
+});
+
+test('practice list writes require a live writable author or admin, matching source, and both current SHAs', async () => {
+ const files = { [NAME]: text(), [LIST_NAME]: listText() };
+ const h = fixture({ files });
+ for (const [extra, error] of [
+  [{ repo: 'other/repo' }, /仓库/], [{ serverUrl: 'https://example.test' }, /Git 服务/], [{ sourceKey: '' }, /来源/],
+  [{ path: LIST_NAME }, /路径/], [{ path: `tricks/../${UUID}.md` }, /路径/], [{ trickSha: '' }, /Trick SHA/],
+  [{ trickSha: 'stale' }, /Trick SHA冲突/], [{ sha: undefined }, /题单SHA/], [{ sha: 'stale' }, /题单SHA冲突/],
+  [{ problems: [{ url: 'javascript:alert(1)', title: 'Unsafe' }] }, /HTTP/], [{ problems: [problems[0], problems[0]] }, /已有/],
+ ]) await assert.rejects(h.gh.saveTrickProblemList(listInput(extra)), error);
+ const update = listInput({ sha: 'old-sha-1' });
+ await assert.rejects(fixture({ files: { [LIST_NAME]: listText() } }).gh.saveTrickProblemList(update), /不存在/);
+ await assert.rejects(fixture({ files: { [NAME]: text() } }).gh.saveTrickProblemList(update), /题单SHA冲突/);
+ for (const [options, error] of [
+  [{ userId: 99, permissions: { push: true, admin: 'true' } }, /本人/],
+  [{ permissions: { push: 'true', admin: false } }, /权限/],
+  [{ token: '' }, /登录/], [{ serverUrl: 'https://git.example/team' }, /登录/],
+ ]) {
+  const blocked = fixture({ files, ...options });
+  await assert.rejects(blocked.gh.saveTrickProblemList({ path: NAME, trickSha: update.trickSha, sha: update.sha, problems, admin: true, authorId: options.userId }), error);
+  assert.equal(blocked.writes.length, 0);
+ }
+ assert.equal(h.writes.length, 0);
+ const admin = fixture({ files, userId: 99, permissions: { admin: true } });
+ const updated = await admin.gh.saveTrickProblemList(update);
+ assert.equal(updated.authorId, 42);
+ assert.equal(updated.sha, update.trickSha);
+ assert.equal(admin.writes[0].sha, update.sha);
+});
+
+test('Contents CAS rejects both concurrent list creation and concurrent replacement', async () => {
+ for (const sha of [null, 'old-sha-1']) {
+  const files = sha === null ? { [NAME]: text() } : { [NAME]: text(), [LIST_NAME]: listText() };
+  const winner = { sha: 'winner-sha', text: listText([problems[1]]) };
+  const h = fixture({ files, beforeWrite: (name, data) => { if (name === LIST_NAME) data.set(name, winner); } });
+  await assert.rejects(h.gh.saveTrickProblemList(listInput({ sha })), /冲突/);
+  assert.equal(h.writes[0].sha, sha ?? undefined);
+  assert.deepEqual(h.data.get(LIST_NAME), winner);
+  assert.equal(h.data.get(NAME).text, files[NAME]);
+ }
+ const h = fixture({ files: { [NAME]: text() }, noSha: true });
+ await assert.rejects(h.gh.saveTrickProblemList(listInput()), /结果未知/);
+ const deleted = fixture({ files: { [NAME]: text() }, beforeWrite: (name, data) => { if (name === LIST_NAME) data.delete(NAME); } });
+ await deleted.gh.saveTrickProblemList(listInput());
+ assert.deepEqual([...deleted.data.keys()], [LIST_NAME]);
+ assert.deepEqual((await deleted.gh.sync()).tricks, []);
+});
+
+test('sync joins live sidecars, revalidates cached bytes, and leaves orphan files unread', async () => {
+ const orphan = 'tricks/problem-lists/55c710aa-e083-4b14-94fe-a3a825d17f71.json';
+ const files = { [NAME]: text(), [orphan]: 'invalid JSON', [LIST_NAME]: listText() };
+ const h = fixture({ files, token: '' });
+ const first = await h.gh.sync();
+ const [trick] = first.tricks;
+ assert.deepEqual(trick.problemList, { sha: 'old-sha-2', problems });
+ assert.deepEqual(cachedTrick(trick, scope), trick);
+ assert.equal(first.blobs['old-sha-2'], listText());
+ assert.equal(Object.hasOwn(first.blobs, 'old-sha-1'), false);
+ assert.equal(h.calls.some(call => call.pathname.endsWith('/git/blobs/old-sha-1')), false);
+ h.calls.length = 0;
+ assert.deepEqual((await h.gh.sync(first)).tricks, [trick]);
+ assert.ok(h.calls.every(call => !call.pathname.includes('/git/blobs/')));
+ const { problemList, ...withoutList } = trick;
+ for (const invalid of [null, { sha: '', problems }, { sha: problemList.sha, problems: [problems[0], problems[0]] }]) {
+  assert.deepEqual(cachedTrick({ ...trick, problemList: invalid }, scope), withoutList);
+ }
+ for (const invalid of ['invalid JSON', '{"schema":2,"problems":[]}', listText([problems[0], problems[0]])]) {
+  const corrupt = { ...first, blobs: { ...first.blobs, [problemList.sha]: invalid } };
+  assert.deepEqual((await h.gh.sync(corrupt)).tricks, [withoutList]);
+ }
+ const malformed = fixture({ files: { [NAME]: text(), [LIST_NAME]: 'invalid JSON' } });
+ await assert.rejects(malformed.gh.saveTrickProblemList(listInput()), /题单SHA冲突/);
+ assert.equal(malformed.writes.length, 0);
+ h.data.delete(LIST_NAME);
+ assert.deepEqual((await h.gh.sync(first)).tricks, [withoutList]);
+ h.data.set(LIST_NAME, { sha: problemList.sha, text: listText() });
+ h.data.delete(NAME);
+ const deleted = await h.gh.sync(first);
+ assert.deepEqual(deleted.tricks, []);
+ assert.deepEqual(deleted.blobs, {});
+ assert.equal(h.data.has(LIST_NAME), true);
 });
 
 function mainHarness(options) { const source = fs.readFileSync(path.join(__dirname, 'main.test.cjs'), 'utf8').split('// END_MAIN_HARNESS')[0]; return new Function('require', '__dirname', 'Buffer', source+'\nreturn harness;')(require, __dirname, Buffer)(options); }
@@ -309,16 +431,46 @@ test('main persists successful writes/deletes, restores offline and isolates sou
  assert.deepEqual((await bad.invoke('bootstrap')).tricks, [result]);
 });
 
-test('main sender/write locks/login-generation protect cache on save and delete', async () => {
- const result = cached();
- for (const action of ['saveTrick', 'deleteTrick']) {
+test('main commits validated practice list results to the matching cache and preserves them offline', async () => {
+ const plain = cached();
+ const result = { ...plain, problemList: { sha: 'list-cache-sha', problems } };
+ let response = result;
+ const h = mainHarness({ backend: { saveTrickProblemList: async () => response, saveTrick: async () => ({ ...result, sha: 'new-cache-sha' }) } });
+ const payload = listInput({ trickSha: plain.sha });
+ assert.deepEqual(await h.invoke('saveTrickProblemList', payload), result);
+ assert.deepEqual(h.calls[0].args, [payload]);
+ assert.deepEqual((await h.invoke('bootstrap')).tricks, [result]);
+ const changed = await h.invoke('saveTrick', input({ path: NAME, sha: result.sha }));
+ assert.equal(changed.sha, 'new-cache-sha');
+ const writes = h.writes.length;
+ for (const invalid of [{ ...result, sourceKey: 'wrong-source' }, { ...result, problemList: { ...result.problemList, sha: '' } }]) {
+  response = invalid;
+  await assert.rejects(h.invoke('saveTrickProblemList', payload), /写入结果无效/);
+ }
+ assert.equal(h.writes.length, writes);
+ const restart = mainHarness({ account: null, files: { 'cache.json': h.stored('cache.json') } });
+ assert.deepEqual((await restart.invoke('bootstrap')).tricks, [changed]);
+ assert.deepEqual(changed.problemList, result.problemList);
+ await restart.invoke('saveSettings', { repo: 'other/repo' });
+ assert.deepEqual((await restart.invoke('bootstrap')).tricks, []);
+});
+
+test('main sender/write locks/login-generation protect cache on Trick writes', async () => {
+ const result = { ...cached(), problemList: { sha: 'list-cache-sha', problems } };
+ const args = {
+  saveTrick: input({ path: NAME, sha: result.sha }),
+  saveTrickProblemList: listInput({ trickSha: result.sha }),
+  deleteTrick: { ...scope, path: NAME, sha: result.sha },
+ };
+ for (const [action, data] of Object.entries(args)) {
   let release; const waiting = new Promise(resolve => { release = resolve; });
-  const h = mainHarness({ backend: { [action]: async () => { await waiting; return action === 'saveTrick' ? result : { ...scope, id: result.id, path: NAME, deleted: true }; } } });
-  await assert.rejects(h.handlers.get(action)({ sender: {} }, input()), /非法调用/);
-  const pending = h.invoke(action, input({ path: NAME, sha: result.sha })); await Promise.resolve();
+  const h = mainHarness({ backend: { [action]: async () => { await waiting; return action === 'deleteTrick' ? { ...scope, id: result.id, path: NAME, deleted: true } : result; } } });
+  await assert.rejects(h.handlers.get(action)({ sender: {} }, data), /非法调用/);
+  const pending = h.invoke(action, data); await Promise.resolve();
   await assert.rejects(h.invoke('saveTrick', input()), /操作/); await assert.rejects(h.invoke('sync'), /等待/); await assert.rejects(h.invoke('saveSettings', { repo: 'other/repo' }), /等待/);
   await h.invoke('cancelLogin'); release(); await assert.rejects(pending, /配置已改变/); assert.equal(h.stored('cache.json'), null);
  }
  const gitea = mainHarness({ files: { 'settings.json': { repo: scope.repo, serverUrl: 'https://gitea.test' } } });
- await assert.rejects(gitea.invoke('saveTrick', input()), /Gitea/); await assert.rejects(gitea.invoke('deleteTrick', input()), /Gitea/); assert.equal(gitea.calls.length, 0);
+ for (const [action, data] of Object.entries(args)) await assert.rejects(gitea.invoke(action, data), /Gitea/);
+ assert.equal(gitea.calls.length, 0);
 });

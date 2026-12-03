@@ -24,6 +24,7 @@ export interface RawLocalData extends Record<string, unknown> {
   mastery?: unknown;
   draft?: unknown;
   learningPaths?: unknown;
+  trickProblemLists?: unknown;
   published?: unknown;
 }
 
@@ -70,6 +71,7 @@ export interface NormalizedLocalData {
   draft: object;
   /** Arrays are rejected here, but entries and learning-path contents are unchecked. */
   learningPaths: object;
+  trickProblemLists?: Record<string, unknown>;
 }
 
 /** Scalar metadata explicitly converted by the document and issue parsers. */

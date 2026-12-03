@@ -55,7 +55,7 @@ exports.cachedTrick = cachedTrick;
 const YAML = __importStar(require("yaml"));
 const node_crypto_1 = require("node:crypto");
 const { ROADMAP_DIRECTORY_IDS } = require('./algorithm-node-content-model.cjs');
-const { isTrickTier, trickTiers } = require('./trick-model.cjs');
+const { isTrickTier, trickTiers, validateTrickProblems } = require('./trick-model.cjs');
 const node_buffer_1 = require("node:buffer");
 const { Tags } = require('./tags.cjs');
 const { AlgorithmTopics, TOPICS_PATH, OVERRIDES_PATH, parseTopics, parseOverrides } = require('./algorithm-topics.cjs');
@@ -337,7 +337,38 @@ exports.issueBody = issueBody;
 exports.documentContent = documentContent;
 exports.parseAlgorithmNote = parseAlgorithmNote;
 const TRICK_PATH = /^tricks\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.md$/;
+const TRICK_PROBLEM_LIST_PREFIX = 'tricks/problem-lists/';
+const TRICK_SHA = /^[A-Za-z0-9_-]{1,200}$/;
 const TRICK_PREREQUISITE_ID = /^[\p{L}\p{N}._:-]{1,1000}$/u;
+function trickProblemListPath(clientId) {
+    return `${TRICK_PROBLEM_LIST_PREFIX}${clientId}.json`;
+}
+function readTrickProblemList(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+        return undefined;
+    const { sha, problems } = value;
+    if (typeof sha !== 'string' || !TRICK_SHA.test(sha))
+        return undefined;
+    try {
+        return { sha, problems: validateTrickProblems(problems) };
+    }
+    catch {
+        return undefined;
+    }
+}
+function parseTrickProblemList(text, sha) {
+    if (typeof text !== 'string')
+        return undefined;
+    try {
+        const value = JSON.parse(text);
+        if (!value || typeof value !== 'object' || value.schema !== 1)
+            return undefined;
+        return readTrickProblemList({ sha, problems: value.problems });
+    }
+    catch {
+        return undefined;
+    }
+}
 function validateTrickRecommendation(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value))
         throw new Error('Trick推荐格式无效');
@@ -383,7 +414,7 @@ function validateTrickPath(value) {
 }
 function parseTrickFile(path, text, sha, scope) {
     const safePath = validateTrickPath(path);
-    if (typeof sha !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(sha))
+    if (typeof sha !== 'string' || !TRICK_SHA.test(sha))
         throw new Error('Trick缺少有效SHA');
     const { meta, body } = frontmatter(text, true);
     if (meta.schema !== 1 || meta.kind !== 'trick')
@@ -424,7 +455,8 @@ function cachedTrick(value, scope) {
         if (item.id !== parsed.id || item.clientId !== parsed.clientId)
             return null;
         const recommendation = readTrickRecommendation(item.recommendation);
-        return recommendation ? { ...parsed, recommendation } : parsed;
+        const problemList = readTrickProblemList(item.problemList);
+        return { ...parsed, ...(recommendation ? { recommendation } : {}), ...(problemList ? { problemList } : {}) };
     }
     catch {
         return null;
@@ -990,22 +1022,66 @@ class GitHub {
                 changed = currentFile?.invalidRecommendation === true || !sameTrickRecommendation(previous, recommendation);
             }
         }
-        if (existing && !changed && existing.title === title && existing.introduction === introduction && existing.body === body)
-            return existing;
-        if (record.path === undefined && current)
+        const unchanged = existing && !changed && existing.title === title && existing.introduction === introduction && existing.body === body;
+        if (!unchanged && record.path === undefined && current)
             throw new Error('同一clientId的Trick已存在但内容不同，请同步后使用路径和SHA编辑');
         // Do not rewrite an invalid optional section unless an admin explicitly clears or repairs it.
-        if (!supplied && currentFile?.invalidRecommendation)
+        if (!unchanged && !supplied && currentFile?.invalidRecommendation)
             throw new Error('Trick已有推荐格式无效；请由仓库管理员显式修正或清除后再编辑');
+        const listFile = existing ? await this.currentDocument(trickProblemListPath(existing.clientId), branch) : null;
+        const problemList = listFile ? parseTrickProblemList(listFile.text, listFile.sha) : undefined;
+        if (unchanged)
+            return problemList ? { ...existing, problemList } : existing;
         const storedRecommendation = changed ? recommendation : currentFile?.rawRecommendation;
         const meta = { schema: 1, kind: 'trick', title, introduction, authorId: existing?.authorId ?? user.id, author: existing?.author.login ?? user.login, updatedAt: new Date().toISOString(), ...(storedRecommendation === undefined ? {} : { recommendation: storedRecommendation }) };
         const text = `---\n${YAML.stringify(meta)}---\n${body}`;
         const provisional = parseTrick(path, text, current?.sha ?? 'pending', scope);
         const { data } = await this.request(this.contentEndpoint(path), { method: 'PUT', body: JSON.stringify({ message: `${current ? '更新' : '新增'}Trick：${title}`, content: node_buffer_1.Buffer.from(text).toString('base64'), branch, ...(current ? { sha: current.sha } : {}) }) });
         const savedSha = data.content?.sha;
-        if (typeof savedSha !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(savedSha))
+        if (typeof savedSha !== 'string' || !TRICK_SHA.test(savedSha))
             throw new Error('Trick写入结果未知，请先同步确认，不要重复创建');
-        return { ...provisional, sha: savedSha };
+        return { ...provisional, sha: savedSha, ...(problemList ? { problemList } : {}) };
+    }
+    async saveTrickProblemList(input) {
+        if (!input || typeof input !== 'object' || Array.isArray(input))
+            throw new Error('Trick练习题单输入格式无效');
+        const record = input;
+        this.checkScope(record);
+        const scope = { repo: this.repo, serverUrl: this.serverUrl, sourceKey: repositoryKey(this.repo, this.serverUrl) };
+        if (record.sourceKey !== undefined && record.sourceKey !== scope.sourceKey)
+            throw new Error('Trick所属来源与当前仓库不一致，请重新同步');
+        const path = validateTrickPath(record.path);
+        const { trickSha, sha } = record;
+        if (typeof trickSha !== 'string' || !TRICK_SHA.test(trickSha))
+            throw new Error('修改练习题单必须提供当前Trick SHA，请先同步');
+        if (sha !== null && (typeof sha !== 'string' || !TRICK_SHA.test(sha)))
+            throw new Error('请为新增练习题单提供null，或为编辑提供当前题单SHA');
+        const problems = validateTrickProblems(record.problems);
+        const { user, branch, admin, writable } = await this.writeContext();
+        if (!writable)
+            throw new Error('当前账号没有有效仓库写入权限');
+        const current = await this.currentDocument(path, branch);
+        if (!current)
+            throw new Error('Trick已不存在，请先同步');
+        const trick = parseTrick(path, current.text, current.sha, scope);
+        if (trick.authorId !== user.id && !admin)
+            throw new Error('只能维护本人Trick的练习题单，或由仓库管理员管理');
+        if (trick.sha !== trickSha)
+            throw new Error('Trick SHA冲突，请先同步后再编辑练习题单');
+        const listPath = trickProblemListPath(trick.clientId);
+        const listFile = await this.currentDocument(listPath, branch);
+        if ((listFile?.sha ?? null) !== sha)
+            throw new Error('Trick练习题单SHA冲突，请先同步后再编辑');
+        const text = JSON.stringify({ schema: 1, problems }, null, 2) + '\n';
+        // Contents compares the sidecar SHA atomically. If the Markdown is concurrently deleted,
+        // sync ignores the orphan because it only attaches sidecars to live Trick paths.
+        const { data } = await this.request(this.contentEndpoint(listPath), {
+            method: 'PUT', body: JSON.stringify({ message: `更新Trick练习题单：${trick.title}`, content: node_buffer_1.Buffer.from(text).toString('base64'), branch, ...(sha === null ? {} : { sha }) }),
+        });
+        const savedSha = data?.content?.sha;
+        if (typeof savedSha !== 'string' || !TRICK_SHA.test(savedSha))
+            throw new Error('Trick练习题单写入结果未知，请先同步确认');
+        return { ...trick, problemList: { sha: savedSha, problems } };
     }
     async deleteTrick(input) {
         if (!input || typeof input !== 'object' || Array.isArray(input))
@@ -1239,14 +1315,26 @@ class GitHub {
         const trickFiles = tree.tree.filter(item => item.type === 'blob' && typeof item.path === 'string' && TRICK_PATH.test(item.path));
         if (trickFiles.length > 10000)
             throw new Error('公共Trick文件数量超过同步上限');
-        const tricks = [], seenTricks = new Set();
+        const listFiles = new Map();
+        for (const item of tree.tree) {
+            if (item.type === 'blob' && typeof item.path === 'string' && item.path.startsWith(TRICK_PROBLEM_LIST_PREFIX))
+                listFiles.set(item.path, item);
+        }
+        const tricks = [], seenTricks = new Set(), liveListFiles = [];
         for (let start = 0; start < trickFiles.length; start += 4) {
-            const batch = await Promise.all(trickFiles.slice(start, start + 4).map(async (item) => parseTrick(item.path, await readPublicBlob(item), item.sha, scope)));
-            for (const trick of batch) {
+            const batch = await Promise.all(trickFiles.slice(start, start + 4).map(async (item) => {
+                const trick = parseTrick(item.path, await readPublicBlob(item), item.sha, scope);
+                const listFile = listFiles.get(trickProblemListPath(trick.clientId));
+                const problemList = listFile ? parseTrickProblemList(await readPublicBlob(listFile), listFile.sha) : undefined;
+                return { trick: problemList ? { ...trick, problemList } : trick, listFile };
+            }));
+            for (const { trick, listFile } of batch) {
                 if (seenTricks.has(trick.id))
                     throw new Error('公共Trick标识重复');
                 seenTricks.add(trick.id);
                 tricks.push(trick);
+                if (listFile)
+                    liveListFiles.push(listFile);
             }
         }
         tricks.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.path.localeCompare(b.path));
@@ -1303,7 +1391,7 @@ class GitHub {
             records: records.filter(r => r.kind === 'document'),
             algorithmNotes: records.filter(r => r.kind === 'algorithm-note').map(note => 'nodeId' in note ? { ...note, nodeId: leafIdFromIndex(note.nodeId, leafIndex) || note.nodeId } : note),
             issues: issues.filter(x => !x.pull_request && !/<!--\s*qmx-tag-request\s+[\s\S]*?-->/i.test(String(x.body || ''))).map(x => ({ ...issueRecord(x), ...scope })),
-            blobs: Object.fromEntries([...docs, ...trickFiles, ...gateFiles, ...nodeContentFiles, ...(curriculumFile ? [curriculumFile] : []), ...(additions ? [additions] : []), ...(overrideFile ? [overrideFile] : [])].map(d => [d.sha, blobs[d.sha]])), branch, lastSync: new Date().toISOString(),
+            blobs: Object.fromEntries([...docs, ...trickFiles, ...liveListFiles, ...gateFiles, ...nodeContentFiles, ...(curriculumFile ? [curriculumFile] : []), ...(additions ? [additions] : []), ...(overrideFile ? [overrideFile] : [])].map(d => [d.sha, blobs[d.sha]])), branch, lastSync: new Date().toISOString(),
         };
     }
     // Legacy entry points now publish Markdown directly instead of opening Issues or PRs.

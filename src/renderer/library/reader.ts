@@ -55,6 +55,34 @@ export function createLibraryReader(options: Options): Controller {
     if (selected) { renderDetail(selected); return true; }
     resetDetail(); return false;
   }
+  function fillProblemRow(row: HTMLElement, record: AppRecord, titleControl?: HTMLElement): void {
+    const platform = platformLabel(record);
+    const identity = element('span', 'problem-id', record.pid || '—');
+    const algorithms = tags(record); algorithms.classList.add('problem-algorithms'); algorithms.title = (record.tags || []).join(' · ');
+    const problem = append(element('div', 'problem-summary'), titleControl ?? element('h2', 'card-title', record.title || '未命名错题'));
+    const difficulty = element('span', 'problem-difficulty');
+    const native = difficultyBadge(record); if (native) difficulty.append(native);
+    if (platformCode(record.platform) !== 'LG' && record.luoguDifficulty) difficulty.append(supplementaryDifficultyBadge(record));
+    if (!difficulty.childElementCount) difficulty.append(element('span', 'problem-difficulty-empty', titleControl ? '—' : '未标注'));
+    if (titleControl && !algorithms.childElementCount) algorithms.textContent = '—';
+    const author = recordAuthor(record, getAccount());
+    const authorCell = append(element('span', 'problem-author'), authorAvatar(author), element('span', 'record-author-name', author.name)); authorCell.title = author.name; authorCell.setAttribute('aria-label', `作者 ${author.name}`);
+    if (titleControl && !record.author && record.authorId == null && record.ownerId == null) {
+      authorCell.replaceChildren('—'); authorCell.removeAttribute('title'); authorCell.removeAttribute('aria-label');
+    }
+    const updated = element('time', 'problem-updated', titleControl && !record.updatedAt ? '—' : date(record.updatedAt));
+    const timestamp = new Date(record.updatedAt as string); if (Number.isFinite(timestamp.getTime())) updated.dateTime = timestamp.toISOString();
+    append(row, platform, identity, algorithms, problem, difficulty, authorCell, updated);
+  }
+  function renderLinkedProblem(record: AppRecord, url: string): HTMLElement {
+    const row = element('div', 'problem-list-row');
+    const link = element('a', 'card-title', record.title || '未命名题目');
+    link.href = url;
+    link.title = record.title || '';
+    link.addEventListener('click', event => { event.preventDefault(); void openExternal(url); });
+    fillProblemRow(row, record, link);
+    return row;
+  }
   function renderLibrary(items: AppRecord[]) {
     if (!items.some(record => key(record) === getSelected())) setSelected(items[0] ? key(items[0]) : null);
     const list = $('#record-list')!; list.replaceChildren();
@@ -77,20 +105,8 @@ export function createLibraryReader(options: Options): Controller {
       card.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); openDetail(record); } });
       if (publicList) {
         card.classList.add('problem-list-row');
-        const platform = platformLabel(record);
-        const identity = element('span', 'problem-id', record.pid || '—');
-        const algorithms = tags(record); algorithms.classList.add('problem-algorithms'); algorithms.title = (record.tags || []).join(' · ');
-        const problem = append(element('div', 'problem-summary'), element('h2', 'card-title', record.title || '未命名错题'));
-        const difficulty = element('span', 'problem-difficulty');
-        const native = difficultyBadge(record); if (native) difficulty.append(native);
-        if (platformCode(record.platform) !== 'LG' && record.luoguDifficulty) difficulty.append(supplementaryDifficultyBadge(record));
-        if (!difficulty.childElementCount) difficulty.append(element('span', 'problem-difficulty-empty', '未标注'));
-        const author = recordAuthor(record, getAccount());
-        const authorCell = append(element('span', 'problem-author'), authorAvatar(author), element('span', 'record-author-name', author.name)); authorCell.title = author.name; authorCell.setAttribute('aria-label', `作者 ${author.name}`);
-        const updated = element('time', 'problem-updated', date(record.updatedAt));
-        const timestamp = new Date(record.updatedAt as string); if (Number.isFinite(timestamp.getTime())) updated.dateTime = timestamp.toISOString();
-        append(card, platform, identity, algorithms, problem, difficulty, authorCell, updated);
-        if (favorite(record)) { const mark = element('span', 'problem-favorite', '★'); mark.setAttribute('aria-label', '已收藏'); problem.querySelector('h2')!.append(mark); }
+        fillProblemRow(card, record);
+        if (favorite(record)) { const mark = element('span', 'problem-favorite', '★'); mark.setAttribute('aria-label', '已收藏'); card.querySelector('h2')!.append(mark); }
       } else {
         const author = recordAuthor(record, getAccount());
         const authorLine = append(element('div', 'card-author'), authorAvatar(author), element('span', 'record-author-name', author.name)); authorLine.setAttribute('aria-label', `作者 ${author.name}`);
@@ -162,5 +178,5 @@ export function createLibraryReader(options: Options): Controller {
       comments.forEach(comment => { container.append(append(element('article', 'comment-item'), element('strong', '', authorName(comment.author || comment.user)), element('p', '', comment.body || ''))); });
     } catch (error) { if (container.isConnected) container.replaceChildren(element('div', 'comment-empty', `讨论暂不可用：${errorMessage(error)}`)); }
   }
-  return { favorite, mastery, tags, openDetail, closeDetail, resetDetail, isFocusedDetail, renderFocusedDetail, renderLibrary, renderDetail, loadComments, changeLocal };
+  return { favorite, mastery, tags, openDetail, closeDetail, resetDetail, isFocusedDetail, renderFocusedDetail, renderLibrary, renderDetail, renderLinkedProblem, loadComments, changeLocal };
 }
