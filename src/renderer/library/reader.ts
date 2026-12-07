@@ -8,6 +8,14 @@ type AppRecord = import('../../../types/app').AppRecord;
 type AppQuery = import('../../../types/app').AppQuery;
 type AppQueryAll = import('../../../types/app').AppQueryAll;
 
+const problemDate = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
+
+function formatProblemDate(value: unknown, fallback = '尚未同步'): string {
+  if (typeof value !== 'string' || !value.trim()) return fallback;
+  const timestamp = new Date(value);
+  return Number.isFinite(timestamp.getTime()) ? problemDate.format(timestamp) : fallback;
+}
+
 export function createLibraryReader(options: Options): Controller {
   const global = window;
   const { demo, stateLabels, getLocal, setLocal, getAccount, getPermissions, getView, getLibraryScope, getSelected, setSelected, getComments, getBusy, setBusy, getLoading, getError, getRecords, key, isLocal, visibleLocal, canEditRemote, sameRepo, platformCode, authorName, date, quotaBlocked, renderMarkdown, persistLocal, call, render, clearFilters, openSubmit, openLocalSolution, deleteRecord, deleteDiscussion, openExternal, toast, errorMessage } = options;
@@ -58,7 +66,7 @@ export function createLibraryReader(options: Options): Controller {
   function fillProblemRow(row: HTMLElement, record: AppRecord, titleControl?: HTMLElement): void {
     const platform = platformLabel(record);
     const identity = element('span', 'problem-id', record.pid || '—');
-    const algorithms = tags(record); algorithms.classList.add('problem-algorithms'); algorithms.title = (record.tags || []).join(' · ');
+    const algorithms = tags(record); algorithms.classList.add('problem-algorithms'); algorithms.title = Array.isArray(record.tags) ? record.tags.join(' · ') : '';
     const problem = append(element('div', 'problem-summary'), titleControl ?? element('h2', 'card-title', record.title || '未命名错题'));
     const difficulty = element('span', 'problem-difficulty');
     const native = difficultyBadge(record); if (native) difficulty.append(native);
@@ -70,8 +78,8 @@ export function createLibraryReader(options: Options): Controller {
     if (titleControl && !record.author && record.authorId == null && record.ownerId == null) {
       authorCell.replaceChildren('—'); authorCell.removeAttribute('title'); authorCell.removeAttribute('aria-label');
     }
-    const updated = element('time', 'problem-updated', titleControl && !record.updatedAt ? '—' : date(record.updatedAt));
-    const timestamp = new Date(record.updatedAt as string); if (Number.isFinite(timestamp.getTime())) updated.dateTime = timestamp.toISOString();
+    const updated = element('time', 'problem-updated', formatProblemDate(record.updatedAt, titleControl ? '—' : undefined));
+    if (typeof record.updatedAt === 'string' && Number.isFinite(Date.parse(record.updatedAt))) updated.dateTime = new Date(record.updatedAt).toISOString();
     append(row, platform, identity, algorithms, problem, difficulty, authorCell, updated);
   }
   function renderLinkedProblem(record: AppRecord, url: string): HTMLElement {
@@ -145,7 +153,7 @@ export function createLibraryReader(options: Options): Controller {
       actions.append(localSolution);
     }
     append(panel, append(element('div', 'detail-top'), append(element('div', 'detail-meta'), platformLabel(record), element('span', '', record.pid || `#${record.number || '本地'}`), difficultyBadge(record), supplementaryDifficultyBadge(record), badge(record)), actions), element('h2', 'detail-title', record.title || '未命名错题'));
-    const author = recordAuthor(record, getAccount()); append(panel, append(element('div', 'author-row'), authorAvatar(author), element('span', 'record-author-name', author.name), element('span', 'separator', '·'), element('span', '', `更新于 ${date(record.updatedAt)}`), record.kind === 'document' ? element('span', 'badge document', '正式题解') : null));
+    const author = recordAuthor(record, getAccount()); append(panel, append(element('div', 'author-row'), authorAvatar(author), element('span', 'record-author-name', author.name), element('span', 'separator', '·'), element('span', '', `更新于 ${record.kind === 'document' || isLocal(record) ? formatProblemDate(record.updatedAt) : date(record.updatedAt)}`), record.kind === 'document' ? element('span', 'badge document', '正式题解') : null));
     const tagrow = tags(record); tagrow.classList.add('detail-tags'); append(panel, tagrow, element('hr', 'detail-divider'), element('div', 'body-label', '思路与复盘'));
     const body = element('div', 'markdown-body'); renderMarkdown(body, record.body, true); panel.append(body);
     const masteryButtons = element('div', 'mastery-buttons'); Object.entries(stateLabels).forEach(([value, label]) => { const control = button(label, mastery(record) === value ? 'active' : '', () => changeLocal(() => { getLocal().mastery[key(record)] = value; })); control.setAttribute('aria-pressed', mastery(record) === value ? 'true' : 'false'); masteryButtons.append(control); });

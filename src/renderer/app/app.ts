@@ -382,18 +382,45 @@ import type { FavoriteEntry } from '../favorites/model.js';
   }
   function renderTrickProblem(problem: TrickProblem, scope: 'public' | 'local'): HTMLElement {
     const identity = trickProblemKey(problem.url);
-    const candidates = scope === 'local' ? records() : s.records.filter(record => record.kind === 'document' && sameRepo(record));
-    const match = candidates.find(record => {
-      if (record.kind !== 'document' && record.kind !== 'local') return false;
-      try { return trickProblemKey(record.problemUrl || record.url) === identity; }
-      catch { return false; }
-    });
-    const parsed = new URL(problem.url);
-    const prefix = /^([a-z]+):(?!\/\/)(.+)$/.exec(identity);
-    const host = parsed.hostname.replace(/^www\./, '');
+    const host = new URL(problem.url).hostname.replace(/^www\./, '');
+    const prefix = /^(cf|gym|lg|at):(.+)$/.exec(identity);
     const platforms: Record<string, string> = { cf: 'CF', gym: 'CF', lg: 'LG', at: 'AT', 'ac.nowcoder.com': 'NC', 'leetcode.cn': 'LC', 'leetcode.com': 'LC', 'loj.ac': 'LibreOJ' };
     const platform = prefix ? platforms[prefix[1]] : Object.hasOwn(platforms, host) ? platforms[host] : host;
-    return reader.renderLinkedProblem({ ...match, title: problem.title, platform: match?.platform || platform, pid: match?.pid || prefix?.[2] }, problem.url);
+    const candidates = s.records.filter(record => record.kind === 'document' && sameRepo(record));
+    if (scope === 'local') candidates.push(...s.local.records.filter(record => isLocal(record) && visibleLocal(record)));
+    const problemKeys = (record: AppRecord) => [record.problemUrl, record.url].flatMap(value => {
+      if (!value) return [];
+      try { return [trickProblemKey(value)]; } catch { return []; }
+    });
+    const match = candidates.find(record => problemKeys(record).includes(identity)) ?? candidates.find(record => {
+      if (!prefix || prefix[1] === 'gym' || platformCode(record.platform) !== platform) return false;
+      // Legacy records may only have a platform and problem number, or a link to their solution.
+      if (problemKeys(record).some(key => /^(cf|gym|lg|at):/.test(key))) return false;
+      const pid = String(record.pid ?? '').trim().toUpperCase();
+      return (platform === 'CF' ? pid.replace(/^CF\s*/, '') : pid) === prefix[2].toUpperCase();
+    });
+    const record = { ...match, title: problem.title, platform: match?.platform || platform, pid: match?.pid || prefix?.[2] };
+    const row = reader.renderLinkedProblem(record, problem.url);
+    if (bridge?.getProblemEnrichment && (!record.tags?.length || !Search.difficulty(record).label && !record.luoguDifficulty)) {
+      const context = repoSource(), owner = accountId();
+      void bridge.getProblemEnrichment(problem.url.replace(/^http:/i, 'https:')).then(view => {
+        if (!row.isConnected || context !== repoSource() || owner !== accountId()) return;
+        const metadata = { ...record, platform: match?.platform || view.platform || platform };
+        if (!metadata.tags?.length) metadata.tags = view.officialTags;
+        if (!Search.difficulty(metadata).label && !metadata.luoguDifficulty) {
+          if (view.platform === 'CF' && view.officialDifficulty && Number(view.officialDifficulty) > 0) metadata.rating = Number(view.officialDifficulty);
+          else if (view.platform === 'AT' && view.problem?.communityDifficulty != null) metadata.difficulty = String(view.problem.communityDifficulty);
+          else metadata.difficulty = view.officialDifficulty ?? undefined;
+        }
+        const replacement = reader.renderLinkedProblem(metadata, problem.url);
+        for (const selector of ['.platform-label', '.problem-algorithms', '.problem-difficulty']) {
+          const cell = replacement.querySelector(selector)!;
+          cell.setAttribute('role', 'cell');
+          row.querySelector(selector)!.replaceWith(cell);
+        }
+      }).catch(() => { /* The offline index may not contain this link. */ });
+    }
+    return row;
   }
   const tricks = createTrickWorkspace({
     getAlgorithms: trickAlgorithms,
