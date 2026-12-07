@@ -5207,6 +5207,12 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
   }
 
   // src/renderer/library/reader.ts
+  var problemDate = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
+  function formatProblemDate(value, fallback = "尚未同步") {
+    if (typeof value !== "string" || !value.trim()) return fallback;
+    const timestamp2 = new Date(value);
+    return Number.isFinite(timestamp2.getTime()) ? problemDate.format(timestamp2) : fallback;
+  }
   function createLibraryReader(options) {
     const global2 = window;
     const { demo, stateLabels, getLocal, setLocal, getAccount, getPermissions, getView, getLibraryScope, getSelected, setSelected, getComments, getBusy, setBusy, getLoading, getError, getRecords, key, isLocal, visibleLocal, canEditRemote, sameRepo, platformCode, authorName: authorName2, date, quotaBlocked, renderMarkdown, persistLocal, call, render: render7, clearFilters, openSubmit, openLocalSolution, deleteRecord, deleteDiscussion, openExternal, toast, errorMessage } = options;
@@ -5317,7 +5323,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       const identity2 = element5("span", "problem-id", record2.pid || "—");
       const algorithms = tags(record2);
       algorithms.classList.add("problem-algorithms");
-      algorithms.title = (record2.tags || []).join(" · ");
+      algorithms.title = Array.isArray(record2.tags) ? record2.tags.join(" · ") : "";
       const problem = append(element5("div", "problem-summary"), titleControl ?? element5("h2", "card-title", record2.title || "未命名错题"));
       const difficulty2 = element5("span", "problem-difficulty");
       const native = difficultyBadge(record2);
@@ -5334,9 +5340,8 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
         authorCell.removeAttribute("title");
         authorCell.removeAttribute("aria-label");
       }
-      const updated = element5("time", "problem-updated", titleControl && !record2.updatedAt ? "—" : date(record2.updatedAt));
-      const timestamp2 = new Date(record2.updatedAt);
-      if (Number.isFinite(timestamp2.getTime())) updated.dateTime = timestamp2.toISOString();
+      const updated = element5("time", "problem-updated", formatProblemDate(record2.updatedAt, titleControl ? "—" : void 0));
+      if (typeof record2.updatedAt === "string" && Number.isFinite(Date.parse(record2.updatedAt))) updated.dateTime = new Date(record2.updatedAt).toISOString();
       append(row2, platform, identity2, algorithms, problem, difficulty2, authorCell, updated);
     }
     function renderLinkedProblem(record2, url) {
@@ -5471,7 +5476,7 @@ ${data.trick.trim()}` : ""].filter(Boolean).join("\n\n") : data.body;
       }
       append(panel, append(element5("div", "detail-top"), append(element5("div", "detail-meta"), platformLabel(record2), element5("span", "", record2.pid || `#${record2.number || "本地"}`), difficultyBadge(record2), supplementaryDifficultyBadge(record2), badge(record2)), actions), element5("h2", "detail-title", record2.title || "未命名错题"));
       const author = recordAuthor(record2, getAccount());
-      append(panel, append(element5("div", "author-row"), authorAvatar(author), element5("span", "record-author-name", author.name), element5("span", "separator", "·"), element5("span", "", `更新于 ${date(record2.updatedAt)}`), record2.kind === "document" ? element5("span", "badge document", "正式题解") : null));
+      append(panel, append(element5("div", "author-row"), authorAvatar(author), element5("span", "record-author-name", author.name), element5("span", "separator", "·"), element5("span", "", `更新于 ${record2.kind === "document" || isLocal(record2) ? formatProblemDate(record2.updatedAt) : date(record2.updatedAt)}`), record2.kind === "document" ? element5("span", "badge document", "正式题解") : null));
       const tagrow = tags(record2);
       tagrow.classList.add("detail-tags");
       append(panel, tagrow, element5("hr", "detail-divider"), element5("div", "body-label", "思路与复盘"));
@@ -13702,21 +13707,49 @@ ${item.body}`);
     }
     function renderTrickProblem(problem, scope2) {
       const identity2 = trickProblemKey(problem.url);
-      const candidates = scope2 === "local" ? records() : s.records.filter((record2) => record2.kind === "document" && sameRepo(record2));
-      const match2 = candidates.find((record2) => {
-        if (record2.kind !== "document" && record2.kind !== "local") return false;
-        try {
-          return trickProblemKey(record2.problemUrl || record2.url) === identity2;
-        } catch {
-          return false;
-        }
-      });
-      const parsed = new URL(problem.url);
-      const prefix = /^([a-z]+):(?!\/\/)(.+)$/.exec(identity2);
-      const host = parsed.hostname.replace(/^www\./, "");
+      const host = new URL(problem.url).hostname.replace(/^www\./, "");
+      const prefix = /^(cf|gym|lg|at):(.+)$/.exec(identity2);
       const platforms2 = { cf: "CF", gym: "CF", lg: "LG", at: "AT", "ac.nowcoder.com": "NC", "leetcode.cn": "LC", "leetcode.com": "LC", "loj.ac": "LibreOJ" };
       const platform = prefix ? platforms2[prefix[1]] : Object.hasOwn(platforms2, host) ? platforms2[host] : host;
-      return reader.renderLinkedProblem({ ...match2, title: problem.title, platform: match2?.platform || platform, pid: match2?.pid || prefix?.[2] }, problem.url);
+      const candidates = s.records.filter((record3) => record3.kind === "document" && sameRepo(record3));
+      if (scope2 === "local") candidates.push(...s.local.records.filter((record3) => isLocal(record3) && visibleLocal(record3)));
+      const problemKeys = (record3) => [record3.problemUrl, record3.url].flatMap((value) => {
+        if (!value) return [];
+        try {
+          return [trickProblemKey(value)];
+        } catch {
+          return [];
+        }
+      });
+      const match2 = candidates.find((record3) => problemKeys(record3).includes(identity2)) ?? candidates.find((record3) => {
+        if (!prefix || prefix[1] === "gym" || platformCode(record3.platform) !== platform) return false;
+        if (problemKeys(record3).some((key2) => /^(cf|gym|lg|at):/.test(key2))) return false;
+        const pid = String(record3.pid ?? "").trim().toUpperCase();
+        return (platform === "CF" ? pid.replace(/^CF\s*/, "") : pid) === prefix[2].toUpperCase();
+      });
+      const record2 = { ...match2, title: problem.title, platform: match2?.platform || platform, pid: match2?.pid || prefix?.[2] };
+      const row2 = reader.renderLinkedProblem(record2, problem.url);
+      if (bridge3?.getProblemEnrichment && (!record2.tags?.length || !Search.difficulty(record2).label && !record2.luoguDifficulty)) {
+        const context = repoSource(), owner = accountId();
+        void bridge3.getProblemEnrichment(problem.url.replace(/^http:/i, "https:")).then((view) => {
+          if (!row2.isConnected || context !== repoSource() || owner !== accountId()) return;
+          const metadata2 = { ...record2, platform: match2?.platform || view.platform || platform };
+          if (!metadata2.tags?.length) metadata2.tags = view.officialTags;
+          if (!Search.difficulty(metadata2).label && !metadata2.luoguDifficulty) {
+            if (view.platform === "CF" && view.officialDifficulty && Number(view.officialDifficulty) > 0) metadata2.rating = Number(view.officialDifficulty);
+            else if (view.platform === "AT" && view.problem?.communityDifficulty != null) metadata2.difficulty = String(view.problem.communityDifficulty);
+            else metadata2.difficulty = view.officialDifficulty ?? void 0;
+          }
+          const replacement = reader.renderLinkedProblem(metadata2, problem.url);
+          for (const selector of [".platform-label", ".problem-algorithms", ".problem-difficulty"]) {
+            const cell = replacement.querySelector(selector);
+            cell.setAttribute("role", "cell");
+            row2.querySelector(selector).replaceWith(cell);
+          }
+        }).catch(() => {
+        });
+      }
+      return row2;
     }
     const tricks = createTrickWorkspace({
       getAlgorithms: trickAlgorithms,
