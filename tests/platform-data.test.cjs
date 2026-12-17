@@ -2,7 +2,8 @@ const { appPath } = require('./app-path.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { PLATFORMS, parseProfileLink, fetchPlatform: fetchPublicPlatform } = require(appPath('electron/platform-data.cjs'));
-const fetchPlatform = (binding, options = {}) => fetchPublicPlatform(binding, { cfRequestInterval: 0, ...options });
+const atTestNow = Date.parse('2026-11-08T12:00:00+08:00');
+const fetchPlatform = (binding, options = {}) => fetchPublicPlatform(binding, { cfRequestInterval: 0, now: () => atTestNow, ...options });
 
 const response = (data, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => data });
 const binding = (platform, url) => ({ platform, url, username: 'untrusted saved name', id: 'untrusted saved id' });
@@ -103,9 +104,9 @@ test('CF rejects nonexistent and mismatched accounts instead of reflected placeh
 });
 
 test('AT official profile/history and third-party count preserve zero and actual contest host suffix', async () => {
-  const out = await fetchPlatform(atBinding, { fetcher: async url => {
+  const out = await fetchPlatform(atBinding, { atRecentOnly:true, fetcher: async url => {
     if (url.endsWith('?lang=en')) return { ok: true, text: async () => atHtml() };
-    if (url.endsWith('/history/json')) return response([{ IsRated: true, ContestName: 'ABC 400', ContestScreenName: 'abc400.contest.atcoder.jp', EndTime: '2026-01-01T00:00:00+09:00', NewRating: 0, OldRating: 0, Place: 4 }]);
+    if (url.endsWith('/history/json')) return response([{ IsRated: true, ContestName: 'ABC 400', ContestScreenName: 'abc400.contest.atcoder.jp', EndTime: '2026-11-07T00:00:00+09:00', NewRating: 0, OldRating: 0, Place: 4 }]);
     assert.equal(url, 'https://kenkoooo.com/atcoder/atcoder-api/v3/user_info?user=alice');
     return response({ user_id: 'alice', accepted_count: 22 });
   } });
@@ -113,7 +114,7 @@ test('AT official profile/history and third-party count preserve zero and actual
 });
 
 test('AT recent history includes unrated competitions without claiming rating or delta', async () => {
-  const out = await fetchPlatform(atBinding, { fetcher: async url => {
+  const out = await fetchPlatform(atBinding, { atRecentOnly:true, fetcher: async url => {
     if (url.endsWith('?lang=en')) return { ok: true, text: async () => atHtml() };
     if (url.endsWith('/history/json')) return response([{ IsRated: false, ContestName: 'ABC 479', ContestScreenName: 'abc479.contest.atcoder.jp', EndTime: '2026-11-01T00:00:00+09:00', NewRating: 0, OldRating: 0, Place: 100 }]);
     return response({ user_id: 'alice', accepted_count: 0 });
@@ -222,10 +223,12 @@ test('CF first AC uses earliest acceptance across history and Shanghai midnight,
   assert.equal(unavailable.submissionCount, null); assert.equal(unavailable.activity.complete, false); assert.deepEqual(unavailable.activity.days, {}); assert.equal(unavailable.rating, 0);
 });
 
-function atFetch({ rows = [], history = [], accepted = 0 } = {}) {
+function atFetch({ rows = [], history = [], accepted = 0, tasksBySlug = {}, failTaskSlugs = [] } = {}) {
   return async url => {
     if (url.endsWith('?lang=en')) return { ok: true, text: async () => atHtml() };
     if (url.endsWith('/history/json')) return response(history);
+    const task = /\/contests\/([^/]+)\/tasks\?/.exec(url);
+    if (task) { if (failTaskSlugs.includes(task[1])) throw Error('contest task page unavailable'); return { ok:true, text:async()=>tasksBySlug[task[1]] || atTasksHtml(task[1]) }; }
     if (url.includes('/user_info?')) return response({ user_id: 'alice', accepted_count: accepted });
     assert.ok(url.startsWith('https://kenkoooo.com/atcoder/atcoder-api/v3/user/submissions?user=alice&from_second='));
     return response(typeof rows === 'function' ? rows(new URL(url)) : rows);
@@ -236,9 +239,9 @@ const atSubmission = (id, problem, seconds, verdict = 'AC') => ({ id, user_id: '
 test('AT complete submissions count every verdict but each problem only on earliest AC, official full history excludes unrated', async () => {
   const history = Array.from({ length: 8 }, (_, i) => ({ IsRated: i !== 7, ContestName: `ABC ${i}`, ContestScreenName: `abc${i}.contest.atcoder.jp`, EndTime: `2026-01-${String(i + 1).padStart(2, '0')}T20:00:00+09:00`, NewRating: i * 10, OldRating: i * 10 - 10, Place: i + 1 })).reverse();
   const before = Date.parse('2026-01-01T15:59:59Z') / 1000;
-  const out = await fetchPlatform(atBinding, { fetcher: atFetch({ history, accepted: 2, rows: [atSubmission(1, 'abc_a', before), atSubmission(2, 'abc_a', before + 1), atSubmission(3, 'abc_b', before + 1, 'WA'), atSubmission(4, 'abc_b', before + 2)] }) });
+  const out = await fetchPlatform(atBinding, { now: () => Date.parse('2026-01-09T00:00:00+08:00'), fetcher: atFetch({ history, accepted: 2, rows: [atSubmission(1, 'abc_a', before), atSubmission(2, 'abc_a', before + 1), atSubmission(3, 'abc_b', before + 1, 'WA'), atSubmission(4, 'abc_b', before + 2)] }) });
   assert.equal(out.submissionCount, 4); assert.equal(out.solvedCount, 2); assert.equal(out.activity.complete, true); assert.deepEqual(out.activity.days, { '2026-01-01': 1, '2026-01-02': 1 });
-  assert.equal(out.ratingHistory.length, 7); assert.equal(out.ratingHistory[0].name, 'ABC 0'); assert.equal(out.ratingHistory.at(-1).name, 'ABC 6'); assert.equal(out.contests.length, 5); assert.equal(out.contests[0].rated, false);
+  assert.equal(out.ratingHistory.length, 7); assert.equal(out.ratingHistory[0].name, 'ABC 0'); assert.equal(out.ratingHistory.at(-1).name, 'ABC 6'); assert.equal(out.contests.length, 8); assert.equal(out.contests[0].rated, false);
 });
 
 test('AT pagination audits equal-second boundary before advancing last timestamp +1', async () => {
@@ -390,12 +393,52 @@ const atTasksHtml = (slug, start = '2026-11-07 21:00:00+0900', end = '2026-11-07
 test('AT official task list plus complete AC history counts only unique tasks inside the actual contest', async () => {
   const history = [{ IsRated: true, ContestName: 'ABC483', ContestScreenName: 'abc483.contest.atcoder.jp', EndTime: '2026-11-07T22:40:00+09:00', NewRating: 382, OldRating: 330, Place: 5200 }];
   const start = Date.parse('2026-11-07T21:00:00+09:00') / 1000; const end = start + 6000;
-  const rows = [atSubmission(1, 'abc483_a', start), atSubmission(2, 'abc483_a', start + 1), atSubmission(3, 'abc483_b', end - 1), atSubmission(4, 'abc483_c', end), atSubmission(5, 'abc483_d', start - 1), atSubmission(6, 'abc483_e', start + 100, 'WA'), atSubmission(7, 'another_a', start + 100)];
+  const rows = [atSubmission(1, 'abc483_a', start), atSubmission(2, 'abc483_a', start + 1), atSubmission(3, 'abc483_b', end - 1), atSubmission(4, 'abc483_c', end), atSubmission(5, 'abc483_d', start - 1), atSubmission(6, 'abc483_e', start + 100, 'WA'), atSubmission(7, 'another_a', start + 100)].sort((a, b) => a.epoch_second - b.epoch_second);
   const out = await fetchPlatform(atBinding, { fetcher: async url => url === 'https://atcoder.jp/contests/abc483/tasks?lang=en' ? { ok: true, text: async () => atTasksHtml('abc483') } : atFetch({ history, rows, accepted: 5 })(url) });
   assert.equal(out.contests[0].solvedCount, 2); assert.equal(out.contests[0].problemCount, 7); assert.equal(out.ratingHistory[0].solvedCount, 2); assert.equal(out.ratingHistory[0].problemCount, 7);
   assert.equal(out.submissionCount, 7); assert.equal(out.solvedCount, 5);
-  const unavailable = await fetchPlatform(atBinding, { fetcher: async url => url.includes('/tasks?') ? { ok: true, text: async () => atTasksHtml('abc483', '2026-11-07 21:00:00+0900', '2026-11-07 23:00:00+0900') } : atFetch({ history, rows, accepted: 5 })(url) });
+  const unavailable = await fetchPlatform(atBinding, { fetcher: async url => {
+    if (url.includes('/tasks?')) return { ok: true, text: async () => atTasksHtml('abc483', '2026-11-07 21:00:00+0900', '2026-11-07 23:00:00+0900') };
+    if (url === `${atBinding.url}?lang=en`) return { ok: true, text: async () => atHtml().replace('<th>Rating</th><td>0</td>', '<th>Rating</th><td>382</td>') };
+    return atFetch({ history, rows, accepted: 5 })(url);
+  } });
   assert.equal(unavailable.contests[0].solvedCount, null); assert.equal(unavailable.contests[0].problemCount, null); assert.equal(unavailable.rating, 382);
+});
+
+test('AT recent refresh scans only the 14-day contest window and keeps unknown matches out of zero fractions', async () => {
+  const now = Date.parse('2026-11-08T12:00:00+08:00');
+  const end = Date.parse('2026-11-07T22:40:00+09:00') / 1000;
+  const start = end - 6000;
+  const history = [
+    { IsRated:true,ContestName:'ABC 483',ContestScreenName:'abc483.contest.atcoder.jp',EndTime:'2026-11-07T22:40:00+09:00',NewRating:382,OldRating:330,Place:1 },
+    { IsRated:true,ContestName:'ABC 482',ContestScreenName:'abc482.contest.atcoder.jp',EndTime:'2026-10-01T22:40:00+09:00',NewRating:330,OldRating:320,Place:10 },
+  ];
+  const requested = [];
+  const submissions = [
+    atSubmission(1,'abc483_a',start+1), atSubmission(2,'abc483_a',start+2),
+    atSubmission(3,'ABC483_B',start+3), atSubmission(4,'abc483_c',start+4), atSubmission(5,'abc483_d',end+1),
+  ].map(row => ({...row,contest_id:'abc483'}));
+  const out = await fetchPlatform(atBinding, {atRecentOnly:true,now:()=>now,fetcher:async url=>{
+    if(url === 'https://atcoder.jp/contests/abc483/tasks?lang=en') return {ok:true,text:async()=>atTasksHtml('abc483')};
+    if(url === 'https://atcoder.jp/contests/abc482/tasks?lang=en') throw Error('older contest task page should not be requested');
+    const u=new URL(url);
+    if(u.pathname.endsWith('/submissions')){requested.push(Number(u.searchParams.get('from_second')));return response(submissions);}
+    return atFetch({history,accepted:5})(url);
+  }});
+  assert.equal(out.contests.length,1);assert.equal(out.contests[0].solvedCount,3);assert.equal(out.contests[0].problemCount,7);
+  assert.equal(out.solvedCount,5);assert.equal(out.ratingHistory.length,2);assert.equal(out.ratingHistory[0].name,'ABC 482');
+  assert.deepEqual(requested,[Math.floor(start)]);assert.equal(out.submissionCount,null);assert.equal(out.activity.complete,false);
+});
+
+test('AT only unrecognized recent task IDs stay unknown, not 0/N', async () => {
+  const now=Date.parse('2026-11-08T12:00:00+08:00'),end=Date.parse('2026-11-07T22:40:00+09:00')/1000,start=end-6000;
+  const history=[{IsRated:false,ContestName:'ABC 483',ContestScreenName:'abc483.contest.atcoder.jp',EndTime:'2026-11-07T22:40:00+09:00',Place:1}];
+  const out=await fetchPlatform(atBinding,{atRecentOnly:true,now:()=>now,fetcher:async url=>{
+    if(url==='https://atcoder.jp/contests/abc483/tasks?lang=en')return {ok:true,text:async()=>atTasksHtml('abc483')};
+    const u=new URL(url);if(u.pathname.endsWith('/submissions'))return response([atSubmission(1,'unknown_task',start+1)] .map(row=>({...row,contest_id:'abc483'})));
+    return atFetch({history,accepted:5})(url);
+  }});
+  assert.equal(out.contests[0].solvedCount,null);assert.equal(out.contests[0].problemCount,7);
 });
 
 test('NC AC fractions cover rated and unrated cards and do not borrow another contest fraction', async () => {

@@ -45,12 +45,14 @@ export interface PlatformData {
   // Legacy thrown values may expose a non-string truthy message; preserve it verbatim.
   submissionCountNote?: unknown;
   observedMaxRating?: number;
+  atContestHistoryAvailable?: boolean;
 }
 
 export interface PlatformRequestOptions {
   signal: AbortSignal;
   redirect: 'error';
   credentials: 'omit';
+  cache?: RequestCache;
   headers: Record<string, string>;
   method?: string;
   body?: string;
@@ -64,6 +66,8 @@ export interface FetchPlatformOptions {
   fetcher?: PlatformFetcher;
   readPage?: PlatformPageReader;
   cfRequestInterval?: number;
+  now?: () => number;
+  atRecentOnly?: boolean;
 }
 
 /** Structural access descriptions below are assertions, not runtime validation. */
@@ -133,6 +137,7 @@ export interface ATSubmissionAccess {
   epoch_second?: unknown;
   result?: unknown;
   problem_id?: unknown;
+  contest_id?: unknown;
 }
 export interface ATContestTasks {
   ids: Set<string>;

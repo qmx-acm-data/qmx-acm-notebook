@@ -71,7 +71,7 @@ function updateContestCounts(out: PlatformData, url: string | null, values: { so
 }
 function atContestTasks(html: string, slug: string): ATContestTasks {
   challenge(html);
-  const ids = new Set([...html.matchAll(new RegExp(`href=["']/contests/${escapeRe(slug)}/tasks/([A-Za-z0-9_-]+)["']`, 'g'))].map(m => m[1]));
+  const ids = new Set([...html.matchAll(new RegExp(`href=["'](?:https://atcoder\\.jp)?/contests/${escapeRe(slug)}/tasks/([A-Za-z0-9_-]+)["']`, 'gi'))].map(m => m[1].toLowerCase()));
   const times = [...html.matchAll(/<time\b[^>]*class=["'][^"']*\bfixtime\b[^"']*["'][^>]*>([^<]+)<\/time>/gi)].map(m => timestamp(plain(m[1]))).filter(n => n !== null);
   if (!ids.size || times.length !== 2 || times[0] >= times[1]) throw new Error('官方题目列表或比赛时间未公开');
   return { ids, start: times[0], end: times[1] };
@@ -103,6 +103,15 @@ function activityFrom(first: Map<string, number>, complete: boolean, note: strin
 function unavailableActivity(out: PlatformData, note: string): void { out.activity = { days: {}, complete: false, note }; }
 function recent<T extends PlatformContest>(contests: T[]): T[] {
   return contests.sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))).slice(0, 5);
+}
+function atCoderProblemId(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const id = value.trim();
+  return /^[a-z0-9_-]{1,300}$/i.test(id) ? id.toLowerCase() : null;
+}
+function atCoderDate(value: unknown): string | null {
+  const seconds = timestamp(value);
+  return seconds === null ? null : new Date(seconds * 1000).toISOString();
 }
 function iso(seconds: unknown): string | null {
   if (num(seconds) === null || !Number.isFinite(new Date((seconds as number) * 1000).getTime())) return null;
@@ -248,10 +257,16 @@ function tableValue(html: string, label: RegExp): string | null {
   }
   return null;
 }
-async function at(binding: PlatformBinding, fetcher: PlatformFetcher): Promise<PlatformData> {
-  const out = result(binding); const contestTasks = new Map<string, ATContestTasks>();
-  out.sourceNote = 'AtCoder 官方主页及比赛历史；通过题数来自 AtCoder Problems（kenkoooo）';
-  const html = await request(fetcher, `${binding.url}?lang=en`, 'text');
+export const AT_RECENT_DAYS = 14;
+const AT_RECENT_SUBMISSION_LIMIT = 10000;
+async function at(binding: PlatformBinding, fetcher: PlatformFetcher, now: () => number, recentOnly: boolean): Promise<PlatformData> {
+  const out = result(binding);
+  const contestTasks = new Map<string, ATContestTasks>();
+  const fetchedAt = now();
+  const cutoff = fetchedAt - AT_RECENT_DAYS * 86400000;
+  out.sourceNote = 'AtCoder 官方主页及比赛历史，比赛列表取近两周。过题与提交记录来自 AtCoder Problems，比赛过题仅统计赛时 AC。';
+  const fresh = { cache: 'no-store' as const };
+  const html = await request(fetcher, `${binding.url}?lang=en`, 'text', fresh);
   challenge(html);
   const title = plain(html.match(/<title\b[^>]*>([^<]*)<\/title>/i)?.[1] || '');
   const accountHeader = (html.match(/<h3\b[^>]*>[\s\S]*?<\/h3>/gi) || []).some(header => new RegExp(`href=["']/users/${escapeRe(binding.id)}["']`, 'i').test(header) && new RegExp(`(?:^|\\s)${escapeRe(binding.id)}(?:\\s|$)`, 'i').test(plain(header)));
@@ -259,22 +274,31 @@ async function at(binding: PlatformBinding, fetcher: PlatformFetcher): Promise<P
   out.username = title.slice(0, -10);
   const metric = (re: RegExp) => fromText(tableValue(html, re)?.match(/^[\d,]+/)?.[0]);
   out.rating = metric(/^Rating$/i); out.maxRating = metric(/^Highest Rating$/i); out.ratedContests = metric(/^Rated Matches\b/i);
-  await optional(out, '比赛历史', async () => {
-    const history = await request(fetcher, `${binding.url}/history/json`) as ATHistoryAccess[];
-    if (!Array.isArray(history)) throw new Error('比赛历史格式无效');
-    const rated = history.filter(c => c.IsRated === true);
-    out.ratedContests = rated.length;
-    if (rated.length) {
-      const ordered = rated.slice().sort((a, b) => String(a.EndTime).localeCompare(String(b.EndTime)));
-      out.rating = num(ordered.at(-1)!.NewRating) ?? out.rating;
-      out.maxRating = Math.max(...rated.map(c => num(c.NewRating)).filter(n => n !== null), out.maxRating ?? 0);
-    }
-    const contests = history.map(c => {
-      const slug = String(c.ContestScreenName || '').match(/^([A-Za-z0-9_-]+)(?:\.(?:contest|rated)(?:\.atcoder\.jp)?)?$/)?.[1];
-      return { name: String(c.ContestName || ''), url: slug ? `https://atcoder.jp/contests/${slug}` : null, date: typeof c.EndTime === 'string' ? c.EndTime : null, rank: num(c.Place), rating: c.IsRated === true ? num(c.NewRating) : null, delta: c.IsRated === true && num(c.NewRating) !== null && num(c.OldRating) !== null ? (c.NewRating as number) - (c.OldRating as number) : null, rated: c.IsRated === true, solvedCount: null, problemCount: null };
-    });
-    out.contests = recent(contests); historyOf(out, contests.filter(c => c.rated));
+  const history = await optional(out, '比赛历史', async () => {
+    const rows = await request(fetcher, `${binding.url}/history/json`, 'json', fresh) as ATHistoryAccess[];
+    if (!Array.isArray(rows) || rows.some(row => !row || typeof row.IsRated !== 'boolean' || atCoderDate(row.EndTime) === null)) throw new Error('比赛历史格式无效');
+    return rows;
   });
+  out.atContestHistoryAvailable = history !== null;
+  if (history) {
+    const contests: PlatformContest[] = history.map(row => {
+      const slug = String(row.ContestScreenName || '').match(/^([a-z0-9_-]+)(?:\.(?:contest|rated)(?:\.atcoder\.jp)?)?$/i)?.[1]?.toLowerCase();
+      const rating = row.IsRated ? num(row.NewRating) : null;
+      const previous = num(row.OldRating);
+      return { name: String(row.ContestName || ''), url: slug ? `https://atcoder.jp/contests/${slug}` : null, date: atCoderDate(row.EndTime), rank: num(row.Place), rating, delta: rating !== null && previous !== null ? rating - previous : null, rated: row.IsRated === true, solvedCount: null, problemCount: null };
+    });
+    const rated = contests.filter(row => row.rated);
+    out.ratedContests = rated.length;
+    historyOf(out, rated);
+    out.rating ??= out.ratingHistory.at(-1)?.rating ?? null;
+    for (const row of out.ratingHistory) {
+      if (row.rating !== null) out.maxRating = Math.max(out.maxRating ?? row.rating, row.rating);
+    }
+    out.contests = chronological(contests.filter(row => {
+      const end = Date.parse(row.date ?? '');
+      return end >= cutoff && end <= fetchedAt;
+    })).reverse();
+  }
   for (const c of out.contests) await optional(out, '比赛题目及时间', async () => {
     if (!c.url) return;
     const slug = c.url.split('/').at(-1)!;
@@ -287,56 +311,86 @@ async function at(binding: PlatformBinding, fetcher: PlatformFetcher): Promise<P
   let lastKenkooooRequest = 0;
   await optional(out, '通过题数', async () => {
     lastKenkooooRequest = Date.now();
-    const info = await request(fetcher, `https://kenkoooo.com/atcoder/atcoder-api/v3/user_info?user=${encodeURIComponent(binding.id)}`) as ATInfoAccess | null | undefined;
+    const info = await request(fetcher, `https://kenkoooo.com/atcoder/atcoder-api/v3/user_info?user=${encodeURIComponent(binding.id)}`, 'json', fresh) as ATInfoAccess | null | undefined;
     if (typeof info?.user_id !== 'string' || info.user_id.toLowerCase() !== binding.id.toLowerCase() || count(info.accepted_count) === null) throw new Error('第三方未返回匹配账号的通过题数');
     out.solvedCount = info.accepted_count as number;
   });
-  out.submissionCountNote = 'AtCoder Problems 公开提交历史尚未完整读取';
-  await optional(out, '提交及首次通过历史', async () => {
-    const first = new Map<string, number>(); const ids = new Set<string>(); const solved = new Set<string>(); const contestSolved = new Map<string, Set<string>>(); let from = 0; let submissions = 0; let validDates = true;
+  out.submissionCountNote = recentOnly ? '本次只读取近两周比赛的相关提交，不计作全历史提交总数' : 'AtCoder Problems 公开提交历史尚未完整读取';
+  if (!recentOnly || contestTasks.size) await optional(out, '提交及比赛过题数', async () => {
+    // Cover the entire first contest even if it started just before the 14-day cutoff.
+    let from = recentOnly ? Math.floor(Math.min(...Array.from(contestTasks.values(), tasks => tasks.start))) : 0;
+    const lastContestEnd = Math.max(...Array.from(contestTasks.values(), tasks => tasks.end));
+    const limit = recentOnly ? AT_RECENT_SUBMISSION_LIMIT : 20000;
+    const first = new Map<string, number>(); let validDates = true;
+    const ids = new Set<string>();
+    const scores = Array.from(contestTasks, ([url, tasks]) => ({ url, tasks, slug: url.split('/').at(-1)!.toLowerCase(), solved: new Set<string>(), uncertain: false, matched: false }));
     const load = async (start: number): Promise<ATSubmissionAccess[]> => {
-      // kenkoooo asks clients to leave at least one second between requests.
       const wait = 1000 - (Date.now() - lastKenkooooRequest);
       if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
       lastKenkooooRequest = Date.now();
-      const rows = await request(fetcher, `https://kenkoooo.com/atcoder/atcoder-api/v3/user/submissions?user=${encodeURIComponent(binding.id)}&from_second=${start}`) as ATSubmissionAccess[];
-      if (!Array.isArray(rows) || rows.length > 500 || rows.some(r => !r || timestamp(r.epoch_second) === null || (r.epoch_second as number) < start || typeof r.user_id !== 'string' || r.user_id.toLowerCase() !== binding.id.toLowerCase() || r.id == null)) throw new Error('第三方提交历史格式或账号无效');
+      const rows = await request(fetcher, `https://kenkoooo.com/atcoder/atcoder-api/v3/user/submissions?user=${encodeURIComponent(binding.id)}&from_second=${start}`, 'json', fresh) as ATSubmissionAccess[];
+      if (!Array.isArray(rows) || rows.length > 500 || rows.some((r, i) => !r || !Number.isSafeInteger(r.epoch_second) || (r.epoch_second as number) < (i ? rows[i - 1].epoch_second as number : start) || typeof r.user_id !== 'string' || r.user_id.toLowerCase() !== binding.id.toLowerCase() || !/^\d+$/.test(String(r.id)))) throw new Error('第三方提交历史格式、顺序或账号无效');
       return rows;
     };
     const ingest = (rows: ATSubmissionAccess[]): void => {
       for (const row of rows) {
-        const id = String(row.id); if (ids.has(id)) continue; ids.add(id); submissions++;
-        if (submissions > 20000) throw new Error('提交历史超过 20000 条安全上限，未将不完整数据作为总数');
-        if (row.result === 'AC') {
-          if (typeof row.problem_id !== 'string' || !row.problem_id) { validDates = false; continue; }
-          solved.add(row.problem_id); if (!firstAccepted(first, row.problem_id, row.epoch_second)) validDates = false;
-          for (const [url, tasks] of contestTasks) if (tasks.ids.has(row.problem_id) && (row.epoch_second as number) >= tasks.start && (row.epoch_second as number) < tasks.end) {
-            if (!contestSolved.has(url)) contestSolved.set(url, new Set());
-            contestSolved.get(url)!.add(row.problem_id);
-          }
+        const id = String(row.id); if (ids.has(id)) continue; ids.add(id);
+        if (ids.size > limit) throw new Error('提交达到采集上限，未使用不完整的统计');
+        const problem = atCoderProblemId(row.problem_id);
+        if (!recentOnly && row.result === 'AC' && !firstAccepted(first, problem, row.epoch_second)) validDates = false;
+        const submittedTo = atCoderProblemId(row.contest_id);
+        for (const score of scores) {
+          if ((row.epoch_second as number) < score.tasks.start || (row.epoch_second as number) >= score.tasks.end) continue;
+          if (submittedTo && submittedTo !== score.slug) continue;
+          if (problem && score.tasks.ids.has(problem)) {
+            score.matched = true;
+            if (row.result === 'AC') score.solved.add(problem);
+            else if (typeof row.result !== 'string' || /^(?:WJ|WR|Judging|Waiting|\d+\/\d+)$/i.test(row.result)) score.uncertain = true;
+          } else if (submittedTo === score.slug) score.uncertain = true;
         }
       }
     };
     try {
-      for (let page = 0; page < 40; page++) {
-        const rows = await load(from); ingest(rows);
-        if (rows.length < 500) {
-          if (out.solvedCount !== null && out.solvedCount !== solved.size) throw new Error('完整提交历史与公开通过题数不一致，保留公开通过数，稍后刷新重试');
-          out.submissionCount = submissions; out.submissionCountNote = 'AtCoder Problems 完整公开提交历史（每页 500，上限 20000；分页同秒边界复核）';
-          out.solvedCount = solved.size;
-          for (const [url, tasks] of contestTasks) updateContestCounts(out, url, { solvedCount: contestSolved.get(url)?.size ?? 0, problemCount: tasks.ids.size });
-          out.activity = activityFrom(first, validDates, validDates ? 'AtCoder Problems 全历史每题首次 AC，Asia/Shanghai；第三方数据可能延迟' : '通过记录缺少有效题目标识，首次通过时间线不完整');
+      for (let page = 0; page < limit / 500; page++) {
+        const rows = await load(from);
+        ingest(rows);
+        const last = rows.length ? rows[rows.length - 1].epoch_second as number : from;
+        if (rows.length < 500 || (recentOnly && last >= lastContestEnd)) {
+          for (const score of scores) {
+            // Missing public submissions may indicate that the contest has yet to be indexed.
+            if (score.matched && !score.uncertain) {
+              updateContestCounts(out, score.url, { solvedCount: score.solved.size, problemCount: score.tasks.ids.size });
+            }
+          }
+          if (out.contests.some(row => row.solvedCount === null)) out.sourceNote += ' 部分比赛过题数尚无法确认，第三方提交记录可能延迟。';
+          if (!recentOnly) {
+            if (out.solvedCount !== null && out.solvedCount !== first.size) {
+              const note = '完整提交历史与公开通过题数不一致，保留公开通过数';
+              out.submissionCountNote = note;
+              unavailableActivity(out, note);
+              return;
+            }
+            out.solvedCount = first.size;
+            out.submissionCount = ids.size;
+            out.submissionCountNote = 'AtCoder Problems 完整公开提交历史（每页 500，上限 20000；分页同秒边界复核）';
+            out.activity = activityFrom(first, validDates, validDates ? 'AtCoder Problems 全历史每题首次 AC，Asia/Shanghai；第三方数据可能延迟' : '通过记录缺少有效题目标识，首次通过时间线不完整');
+          }
           return;
         }
-        const last = Math.max(...rows.map(r => r.epoch_second as number));
-        // from_second is inclusive. Audit the boundary before advancing by one second,
-        // otherwise a 500-row page can silently discard submissions in the same second.
-        const boundary = await load(last); const sameSecond = boundary.filter(r => r.epoch_second === last); ingest(sameSecond);
-        if (sameSecond.length === 500) throw new Error('同一时间戳达到 500 条分页上限，无法保证提交历史完整');
+        // The inclusive API cursor can split submissions that share the same second.
+        const sameSecond = (await load(last)).filter(row => row.epoch_second === last);
+        if (sameSecond.length === 500) throw new Error('同一时间戳达到 500 条分页上限，提交历史不完整');
+        ingest(sameSecond);
         from = last + 1;
       }
-      throw new Error('提交历史达到 20000 条安全上限，未将不完整数据作为总数');
-    } catch (error) { out.submissionCountNote = errorMessage(error); unavailableActivity(out, `第三方提交历史不完整：${errorMessage(error)}`); throw error; }
+      throw new Error('提交达到采集上限，未使用不完整的统计');
+    } catch (error) {
+      if (!recentOnly) {
+        out.submissionCountNote = errorMessage(error);
+        unavailableActivity(out, `第三方提交历史不完整：${errorMessage(error)}`);
+      }
+      throw error;
+    }
   });
   return out;
 }
@@ -566,12 +620,12 @@ async function lc(binding: PlatformBinding, fetcher: PlatformFetcher): Promise<P
   return out;
 }
 
-export async function fetchPlatform(binding: unknown, { fetcher = globalThis.fetch, readPage, cfRequestInterval = 2000 }: FetchPlatformOptions = {}): Promise<PlatformData> {
+export async function fetchPlatform(binding: unknown, { fetcher = globalThis.fetch, readPage, cfRequestInterval = 2000, now = Date.now, atRecentOnly = false }: FetchPlatformOptions = {}): Promise<PlatformData> {
   if (!binding || typeof binding !== 'object') throw new Error('平台绑定无效');
   const parsed = parseProfileLink((binding as { platform?: unknown }).platform, (binding as { url?: unknown }).url);
   // Stored display names are never used to establish remote identity or construct requests.
   if (parsed.platform === 'CF') return cf(parsed, fetcher, Number.isFinite(cfRequestInterval) ? Math.max(0, cfRequestInterval) : 2000);
-  if (parsed.platform === 'AT') return at(parsed, fetcher);
+  if (parsed.platform === 'AT') return at(parsed, fetcher, now, atRecentOnly);
   if (parsed.platform === 'LG') return lg(parsed, readPage);
   if (parsed.platform === 'NC') return nc(parsed, readPage);
   return lc(parsed, fetcher);
