@@ -25,13 +25,35 @@
 .platform-rating-summary{font-size:12px;color:var(--accent)}
 .platform-rating-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:20px;margin:18px 0 24px}
 .platform-rating-chart{min-width:0;margin:0;padding:16px;border:1px solid var(--line);border-radius:9px;background:var(--surface-soft)}
-.platform-rating-chart figcaption{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;font-size:12px}
-.platform-rating-chart svg{display:block;width:100%;height:auto;overflow:visible}
-.platform-chart-grid{stroke:var(--line);stroke-width:1}
-.platform-chart-axis{fill:var(--muted);font-size:10px;font-family:inherit}
-.platform-chart-line{stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
-.platform-chart-point{fill:var(--surface);stroke:var(--accent);stroke-width:2;cursor:crosshair}
-.platform-chart-point:hover,.platform-chart-point:focus{fill:var(--accent);stroke-width:4;outline:none}
+.platform-rating-chart figcaption{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:2px 12px;margin-bottom:10px;font-size:12px}
+.platform-rating-readings{display:flex;gap:8px 18px;flex-wrap:wrap;color:var(--muted);font-size:11px;line-height:1.5}
+.platform-rating-reading{display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:2px 6px;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.platform-rating-peak>span{color:var(--tone-red)}
+.platform-rating-value{color:var(--rating-tier-color,var(--muted));font-size:14px;font-variant-numeric:tabular-nums}
+.platform-rating-chart [data-rating-tier="0"]{--rating-tier-color:var(--tone-gray)}
+.platform-rating-chart [data-rating-tier="1"]{--rating-tier-color:var(--tone-green)}
+.platform-rating-chart [data-rating-tier="2"]{--rating-tier-color:var(--tone-cyan)}
+.platform-rating-chart [data-rating-tier="3"]{--rating-tier-color:var(--tone-blue)}
+.platform-rating-chart [data-rating-tier="4"]{--rating-tier-color:var(--tone-purple)}
+.platform-rating-chart [data-rating-tier="5"],.platform-rating-chart [data-rating-tier="6"]{--rating-tier-color:var(--tone-orange)}
+.platform-rating-chart [data-rating-tier="7"]{--rating-tier-color:var(--tone-red)}
+.platform-rating-chart[data-platform="AT"] [data-rating-tier="1"]{--rating-tier-color:#946039}
+body[data-theme="dark"] .platform-rating-chart[data-platform="AT"] [data-rating-tier="1"]{--rating-tier-color:#d4a47d}
+.platform-rating-chart[data-platform="AT"] [data-rating-tier="2"]{--rating-tier-color:var(--tone-green)}
+.platform-rating-chart[data-platform="AT"] [data-rating-tier="3"]{--rating-tier-color:var(--tone-cyan)}
+.platform-rating-chart[data-platform="AT"] [data-rating-tier="4"]{--rating-tier-color:var(--tone-blue)}
+.platform-rating-chart[data-platform="AT"] [data-rating-tier="5"]{--rating-tier-color:var(--tone-yellow)}
+.platform-rating-chart svg{display:block;width:100%;height:auto;margin-top:8px;overflow:visible}
+.platform-chart-band{fill:var(--rating-tier-color);fill-opacity:.10;pointer-events:none}
+.platform-chart-grid{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
+.platform-chart-axis{fill:var(--muted);font-size:14px;font-family:inherit}
+.platform-chart-date{font-size:17px}
+.platform-chart-line{stroke:var(--muted);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.platform-chart-point{fill:var(--rating-tier-color);stroke:var(--surface);stroke-width:1.5;cursor:crosshair;vector-effect:non-scaling-stroke}
+.platform-chart-point:hover,.platform-chart-point:focus{stroke:var(--text);stroke-width:2;outline:none}
+.platform-chart-current-guide,.platform-chart-peak-guide,.platform-chart-peak-marker{fill:none;stroke:var(--tone-red);stroke-width:1.5;vector-effect:non-scaling-stroke;pointer-events:none}
+.platform-chart-current-guide{stroke:var(--rating-tier-color);stroke-dasharray:2 4}
+.platform-chart-peak-guide{stroke-dasharray:5 3}
 .platform-floating-tooltip{position:fixed;z-index:10000;box-sizing:border-box;width:max-content;max-width:calc(100vw - 16px);padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text);box-shadow:0 6px 24px #0002;font-size:12px;line-height:1.65;overflow:hidden;overflow-wrap:anywhere;pointer-events:none}
 .platform-floating-tooltip[hidden]{display:none}
 .platform-tooltip-line{display:block;margin:0;font-weight:400}

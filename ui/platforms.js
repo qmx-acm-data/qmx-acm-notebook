@@ -265,41 +265,107 @@ var __QMXStandalone = (() => {
     if (text !== void 0) node.textContent = String(text);
     return node;
   }
+  var ratingScales = {
+    CF: { name: "Codeforces", thresholds: [1200, 1400, 1600, 1900, 2100, 2300, 2400] },
+    AT: { name: "AtCoder", thresholds: [400, 800, 1200, 1600, 2e3, 2400, 2800] }
+  };
+  function validRating(value) {
+    return known(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER;
+  }
+  function ratingTier(thresholds, rating) {
+    return thresholds.filter((threshold) => rating >= threshold).length;
+  }
+  function ratingHistory(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.flatMap((value) => {
+      if (!value || typeof value !== "object") return [];
+      const contest = value;
+      const date = typeof contest.date === "string" ? Date.parse(contest.date) : NaN;
+      if (!validRating(contest.rating) || !Number.isFinite(date)) return [];
+      return [{ contest, rating: contest.rating, date }];
+    }).sort((a, b) => a.date - b.date);
+  }
+  function ratingReading(label, value, className, thresholds) {
+    const reading = element("span", `platform-rating-reading ${className}`);
+    const score = element("strong", "platform-rating-value", number(value));
+    if (value !== null) score.dataset.ratingTier = String(ratingTier(thresholds, value));
+    reading.append(element("span", "", label), score);
+    return reading;
+  }
   function drawRatingChart(code) {
-    const data = entry(code).data || {};
-    const raw = Array.isArray(data.ratingHistory) ? data.ratingHistory : [];
-    const points = raw.filter((point) => known(point.rating) && Number.isFinite(Date.parse(point.date))).slice().sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
+    const { name, thresholds } = ratingScales[code];
+    const data = bound(code) ? entry(code).data : void 0;
+    const points = ratingHistory(data?.ratingHistory);
+    const latest = points.at(-1);
+    const current = validRating(data?.rating) ? data.rating : latest?.rating ?? null;
+    const profilePeak = data?.maxRating;
+    let peak = validRating(profilePeak) ? profilePeak : null;
+    let low = Math.min(current ?? Infinity, peak ?? Infinity);
+    let high = Math.max(current ?? 0, peak ?? 0);
+    for (const { rating } of points) {
+      peak = Math.max(peak ?? rating, rating);
+      low = Math.min(low, rating);
+      high = Math.max(high, rating);
+    }
     const figure = element("figure", "platform-rating-chart");
     figure.dataset.platform = code;
     const caption = element("figcaption");
-    caption.append(element("strong", "", `${metadata(code).name} Rating`), element("span", "platform-coverage", "独立刻度"));
+    caption.append(element("strong", "", `${name} Rating`), element("span", "platform-coverage", "独立刻度"));
     figure.append(caption);
-    if (!points.length) {
+    if (data) {
+      const readings = element("div", "platform-rating-readings");
+      readings.append(ratingReading("当前", current, "platform-rating-current", thresholds), ratingReading("历史最高", peak, "platform-rating-peak", thresholds));
+      figure.append(readings);
+    }
+    if (!latest) {
       figure.append(element("p", "platform-chart-empty", "暂无 Rating 历史数据"));
       return figure;
     }
-    const low = Math.min(...points.map((point) => point.rating));
-    const high = Math.max(...points.map((point) => point.rating));
     const padding = Math.max(50, Math.ceil((high - low) * 0.12));
     const min = Math.max(0, low - padding);
     const max = Math.max(min + 100, high + padding);
-    const first = Date.parse(points[0].date);
-    const last = Date.parse(points[points.length - 1].date);
-    const x = (point) => first === last ? 288 : 48 + (Date.parse(point.date) - first) / (last - first) * 480;
-    const y = (point) => 154 - (point.rating - min) / (max - min) * 130;
-    const svg = svgElement("svg", { viewBox: "0 0 560 190", role: "group", "aria-label": `${metadata(code).name} Rating 历史，独立刻度 ${Math.round(min)} 至 ${Math.round(max)}` });
-    for (let index = 0; index < 3; index++) {
-      const value = min + (max - min) * index / 2;
-      const pos = 154 - index * 65;
-      svg.append(svgElement("line", { x1: 48, y1: pos, x2: 528, y2: pos, class: "platform-chart-grid" }));
-      svg.append(svgElement("text", { x: 40, y: pos + 4, "text-anchor": "end", class: "platform-chart-axis" }, Math.round(value)));
+    const start = points[0].date;
+    const left = 45;
+    const right = 548;
+    const bottom = 177;
+    const x = (date) => start === latest.date ? (left + right) / 2 : left + (date - start) / (latest.date - start) * (right - left);
+    const y = (rating) => bottom - (rating - min) / (max - min) * 160;
+    const svg = svgElement("svg", { viewBox: "0 0 560 215", role: "group", "aria-label": `${name} Rating 历史，独立刻度 ${Math.round(min)} 至 ${Math.round(max)}` });
+    const boundaries = [min, ...thresholds.filter((threshold) => threshold > min && threshold < max), max];
+    boundaries.slice(0, -1).forEach((lower, index) => {
+      const upper = boundaries[index + 1];
+      svg.append(svgElement("rect", { x: left, y: y(upper), width: right - left, height: y(lower) - y(upper), class: "platform-chart-band", "data-rating-tier": ratingTier(thresholds, lower), "aria-hidden": "true" }));
+    });
+    let lastLabelY = -Infinity;
+    for (const value of boundaries.slice().reverse()) {
+      const pos = y(value);
+      const grid = svgElement("line", { x1: left, y1: pos, x2: right, y2: pos, class: "platform-chart-grid", "aria-hidden": "true" });
+      if (thresholds.includes(value)) grid.dataset.ratingThreshold = String(value);
+      svg.append(grid);
+      if (pos - lastLabelY < 15 || value !== min && y(min) - pos < 15) continue;
+      svg.append(svgElement("text", { x: left - 6, y: pos + 5, "text-anchor": "end", class: "platform-chart-axis" }, Math.round(value)));
+      lastLabelY = pos;
     }
-    svg.append(svgElement("text", { x: 48, y: 178, class: "platform-chart-axis" }, dateLabel(points[0].date)));
-    svg.append(svgElement("text", { x: 528, y: 178, "text-anchor": "end", class: "platform-chart-axis" }, dateLabel(points[points.length - 1].date)));
-    svg.append(svgElement("polyline", { points: points.map((point) => `${x(point)},${y(point)}`).join(" "), class: "platform-chart-line", fill: "none" }));
+    if (start === latest.date) {
+      svg.append(svgElement("text", { x: x(start), y: 205, "text-anchor": "middle", class: "platform-chart-axis platform-chart-date" }, dateLabel(latest.contest.date)));
+    } else {
+      svg.append(svgElement("text", { x: left, y: 205, class: "platform-chart-axis platform-chart-date" }, dateLabel(points[0].contest.date)));
+      svg.append(svgElement("text", { x: right, y: 205, "text-anchor": "end", class: "platform-chart-axis platform-chart-date" }, dateLabel(latest.contest.date)));
+    }
+    if (current !== null && current !== latest.rating && current !== peak) {
+      svg.append(svgElement("line", { x1: left, y1: y(current), x2: right, y2: y(current), class: "platform-chart-current-guide", "data-rating-tier": ratingTier(thresholds, current), "aria-hidden": "true" }));
+    }
+    if (peak !== null) {
+      svg.append(svgElement("line", { x1: left, y1: y(peak), x2: right, y2: y(peak), class: "platform-chart-peak-guide", "aria-hidden": "true" }));
+    }
+    svg.append(svgElement("polyline", { points: points.map((point) => `${x(point.date)},${y(point.rating)}`).join(" "), class: "platform-chart-line", fill: "none" }));
+    const peakPoint = points.find((point) => point.rating === peak);
+    if (peakPoint) {
+      svg.append(svgElement("circle", { cx: x(peakPoint.date), cy: y(peakPoint.rating), r: 9, class: "platform-chart-peak-marker", "aria-hidden": "true" }));
+    }
     points.forEach((point, index) => {
-      const dot = svgElement("circle", { cx: x(point), cy: y(point), r: 4, tabindex: "0", class: "platform-chart-point", "data-index": index });
-      attachTip(dot, contestLines(point));
+      const dot = svgElement("circle", { cx: x(point.date), cy: y(point.rating), r: point === latest && current === point.rating ? 6 : 4.5, tabindex: "0", class: "platform-chart-point", "data-index": index, "data-rating-tier": ratingTier(thresholds, point.rating) });
+      attachTip(dot, contestLines(point.contest));
       svg.append(dot);
     });
     figure.append(svg);

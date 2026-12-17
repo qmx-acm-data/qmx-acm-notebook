@@ -88,6 +88,11 @@ const path = require('node:path');
     const submit = page.locator('#platform-bind-submit');
     const choose = code => page.selectOption('#platform-select', code);
     const metric = key => panel.locator(`[data-metric="${key}"]`);
+    const ratingChart = code => panel.locator(`.platform-rating-chart[data-platform="${code}"]`);
+    const points = code => ratingChart(code).locator('.platform-chart-point');
+    const reading = (code, kind) => ratingChart(code).locator(`.platform-rating-${kind} .platform-rating-value`);
+    const peakGuide = code => ratingChart(code).locator('.platform-chart-peak-guide');
+    const peakMarker = code => ratingChart(code).locator('.platform-chart-peak-marker');
     const tip = page.locator('#platform-floating-tooltip');
     const tipLines = () => tip.locator('.platform-tooltip-line').allTextContents();
     // Deliver snapshots through the app's bridge so its imported platform instance owns every update.
@@ -151,9 +156,23 @@ const path = require('node:path');
     assert.match(await panel.locator('.platform-metric').first().innerText(), /已知合计[\s\S]*1\/5/);
     assert.match(await panel.innerText(), /同一道题跨平台不去重/);
     assert.equal(await panel.locator('.platform-rating-chart').count(), 2);
-    assert.match(await panel.locator('.platform-rating-chart[data-platform="CF"] svg').getAttribute('aria-label'), /独立刻度 0 至 1189/);
-    assert.match(await panel.locator('.platform-rating-chart[data-platform="AT"] svg').getAttribute('aria-label'), /2350 至 2450/);
-    const dot = panel.locator('.platform-rating-chart[data-platform="CF"] circle').last();
+    assert.match(await ratingChart('CF').locator('svg').getAttribute('aria-label'), /独立刻度 0 至 1189/);
+    assert.match(await ratingChart('AT').locator('svg').getAttribute('aria-label'), /独立刻度 0 至 2688/);
+    assert.equal(await reading('CF', 'current').innerText(), '1,061');
+    assert.equal(await reading('CF', 'peak').innerText(), '1,061');
+    assert.equal(await reading('AT', 'current').innerText(), '0');
+    assert.equal(await reading('AT', 'peak').innerText(), '2,400');
+    assert.equal(await points('AT').count(), 1);
+    assert.equal(await ratingChart('AT').locator('.platform-chart-date').count(), 1);
+    const dot = points('CF').last();
+    assert.equal(await peakMarker('CF').getAttribute('cy'), await dot.getAttribute('cy'));
+    assert.equal(await peakGuide('CF').getAttribute('y1'), await dot.getAttribute('cy'));
+    assert.equal(await peakMarker('CF').getAttribute('tabindex'), null);
+    const guideColor = await peakGuide('CF').evaluate(node => getComputedStyle(node).stroke);
+    const scoreColor = await reading('CF', 'peak').evaluate(node => getComputedStyle(node).color);
+    assert.equal(guideColor, await ratingChart('CF').locator('.platform-rating-peak > span').evaluate(node => getComputedStyle(node).color));
+    assert.equal(scoreColor, await dot.evaluate(node => getComputedStyle(node).fill));
+    assert.notEqual(scoreColor, guideColor);
     await dot.scrollIntoViewIfNeeded();
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await dot.hover();
@@ -163,11 +182,66 @@ const path = require('node:path');
     await assertTipBounds();
     await page.keyboard.press('Escape');
     assert.equal(await tip.isVisible(), false);
-    await panel.locator('.platform-rating-chart[data-platform="CF"] circle').first().focus();
+    await points('CF').first().focus();
     assert.deepEqual(await tipLines(), ['Zero rating', 'Rating 0 → 0（0）']);
     assert.equal(await panel.locator('circle title,.platform-chart-point[title],.platform-heatmap-day[title],.platform-chart-tooltip,.platform-heatmap-tooltip').count(), 0);
     assert.equal(await panel.locator('img').count(), 0);
     assert.equal(await panel.locator('[onclick],[onmouseover],[onfocus]').count(), 0);
+    // Cover both ways the all-history peak can exceed the current rating.
+    await page.evaluate(() => {
+      const snapshot = JSON.parse(JSON.stringify(platformFixture.state));
+      Object.assign(snapshot.CF.data, {
+        rating: 1800, maxRating: 2300,
+        ratingHistory: [
+          { date: '2026-11-01', rating: 1400, name: 'CF latest' },
+          { date: '2020-11-01', rating: 2460, name: 'CF old peak' },
+          { date: '2025-11-01', rating: 0, name: 'CF zero' },
+          null, { date: 'bad date', rating: 9999 }, { date: '2024-11-01', rating: '9999' }
+        ]
+      });
+      Object.assign(snapshot.AT.data, {
+        rating: null, maxRating: 3250,
+        ratingHistory: [
+          { date: '2026-10-01', rating: 0, name: 'AT zero' },
+          { date: '2026-11-01', rating: 1400, name: 'AT latest' }
+        ]
+      });
+      platformFixture.syncPlatforms = snapshot;
+    });
+    await syncFixture();
+    const thresholds = code => ratingChart(code).locator('[data-rating-threshold]').evaluateAll(lines => lines.map(line => Number(line.dataset.ratingThreshold)).reverse());
+    assert.deepEqual(await thresholds('CF'), [1200, 1400, 1600, 1900, 2100, 2300, 2400]);
+    assert.deepEqual(await thresholds('AT'), [400, 800, 1200, 1600, 2000, 2400, 2800]);
+    for (const code of ['CF', 'AT']) assert.equal(await ratingChart(code).locator('.platform-chart-band').count(), 8);
+    assert.equal(await reading('CF', 'current').innerText(), '1,800');
+    assert.equal(await reading('CF', 'peak').innerText(), '2,460');
+    assert.equal(await points('CF').count(), 3);
+    assert.match(await points('CF').first().getAttribute('aria-label'), /CF old peak/);
+    assert.equal(await peakMarker('CF').getAttribute('cx'), await points('CF').first().getAttribute('cx'));
+    assert.equal(await peakGuide('CF').getAttribute('y1'), await points('CF').first().getAttribute('cy'));
+    assert.equal(await points('CF').last().getAttribute('data-rating-tier'), '2');
+    const currentGuide = ratingChart('CF').locator('.platform-chart-current-guide');
+    assert.ok(Number(await currentGuide.getAttribute('y1')) < Number(await points('CF').last().getAttribute('cy')));
+    assert.equal(await currentGuide.evaluate(node => getComputedStyle(node).stroke), await reading('CF', 'current').evaluate(node => getComputedStyle(node).color));
+    assert.equal(await reading('AT', 'current').innerText(), '1,400');
+    assert.equal(await reading('AT', 'current').getAttribute('data-rating-tier'), '3');
+    assert.equal(await reading('AT', 'peak').innerText(), '3,250');
+    assert.equal(await points('AT').count(), 2);
+    assert.equal(await peakMarker('AT').count(), 0);
+    assert.ok(Number(await peakGuide('AT').getAttribute('y1')) < Number(await points('AT').last().getAttribute('cy')));
+    await page.evaluate(() => {
+      Object.assign(platformFixture.syncPlatforms.CF.data, { rating: null, maxRating: null, ratingHistory: [] });
+      Object.assign(platformFixture.syncPlatforms.AT.data, { rating: 0, maxRating: 3250, ratingHistory: [] });
+    });
+    await syncFixture();
+    assert.equal(await reading('CF', 'current').innerText(), '暂无数据');
+    assert.equal(await reading('CF', 'peak').innerText(), '暂无数据');
+    assert.equal(await reading('AT', 'current').innerText(), '0');
+    assert.equal(await reading('AT', 'peak').innerText(), '3,250');
+    assert.equal(await panel.locator('.platform-rating-chart svg').count(), 0);
+    assert.match(await ratingChart('AT').locator('.platform-chart-empty').innerText(), /暂无 Rating 历史数据/);
+    await page.evaluate(() => { platformFixture.syncPlatforms = null; });
+    await syncFixture();
     const today = await page.evaluate(() => platformFixture.today);
     const cells = panel.locator('.platform-heatmap-day');
     assert.ok([365, 366].includes(await cells.count()));
@@ -307,6 +381,13 @@ const path = require('node:path');
     }
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    const mobileChart = await ratingChart('CF').locator('svg').boundingBox();
+    assert.ok(mobileChart && mobileChart.x >= 0 && mobileChart.width > 0 && mobileChart.x + mobileChart.width <= 390);
+    await dot.scrollIntoViewIfNeeded();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await dot.focus();
+    assert.deepEqual(await tipLines(), ['History <img src=x onerror=alert(1)>', 'Rating 1058 → 1061（+3）', '3/7']);
+    await assertTipBounds();
     await page.click('#platform-expand');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     assert.equal(await panel.locator('.platform-heatmap-scroll').evaluate(node => node.scrollWidth > node.clientWidth), true);
@@ -360,7 +441,7 @@ const path = require('node:path');
     await page.waitForFunction(() => document.querySelector('.platform-dashboard'));
     assert.equal(await panel.locator('.platform-username').innerText(), 'AT · at-user');
     assert.deepEqual(errors, []);
-    console.log('PLATFORM UI PASS: scoped totals/activity/latest with stable global charts/history/accounts/sources; minimalist floating daily/contest tooltips, exact lines and bold names, rating transitions and valid solved/total, hover/focus/click/touch, dismissal and 390px clamping; zero vs unknown, independent SVG scales, heatmap coverage/keyboard/year controls, safe text/links, username settings, URL validation, pending/concurrent lifecycle, refresh/error/reload/unbind, two themes and expandable panel');
+    console.log('PLATFORM UI PASS: scoped totals/activity/latest with stable global charts/history/accounts/sources; minimalist floating daily/contest tooltips, exact lines and bold names, rating transitions and valid solved/total, hover/focus/click/touch, dismissal and 390px clamping; zero vs unknown, independent SVG rating bands and current/peak guides, heatmap coverage/keyboard/year controls, safe text/links, username settings, URL validation, pending/concurrent lifecycle, refresh/error/reload/unbind, two themes and expandable panel');
   } finally {
     await browser.close();
   }
